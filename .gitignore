@@ -1,0 +1,13 @@
+.env
+web/.env.local
+*.pcm
+*.wav
+node_modules/
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+tests/fixtures/
+web/dist/
+firebase-debug.log
+firestore-debug.log
