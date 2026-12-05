@@ -85,6 +85,12 @@ export function LiveCall({ state, start, send, reset }: Props) {
 
       {state.phase !== "idle" && (
         <section className="space-y-4 rounded-xl border-2 border-slate-300 bg-white p-4" aria-label="Call status">
+          {state.notice && <p className="text-lg font-semibold text-green-800">{state.notice}</p>}
+          {state.input && (
+            <p className="text-sm text-slate-600">
+              Input: {state.input === "audio" ? "synthetic audio fixtures" : "text (no audio fixtures; run scripts/synthesize_scenarios.py)"}
+            </p>
+          )}
           <RiskMeter score={state.score} level={state.level} />
           <CueBadges cues={state.cues} />
 

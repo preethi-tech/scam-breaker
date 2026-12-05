@@ -2,7 +2,8 @@
 export type RiskLevel = "low" | "medium" | "high";
 
 export type UiEvent =
-  | { type: "started"; session_id: string; scenario_id: string; backend: string; language: string; turns: number }
+  | { type: "started"; session_id: string; scenario_id: string; backend: string; language: string; turns: number; input: "audio" | "text" }
+  | { type: "notice"; text: string; audio: boolean }
   | { type: "script_line"; n: number; of: number; speaker: "caller" | "user"; text: string }
   | { type: "risk"; score: number; level: RiskLevel; cues: string[]; cooldown: boolean }
   | { type: "cue"; cue_type: string; confidence: number }

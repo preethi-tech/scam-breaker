@@ -10,8 +10,9 @@ from server.mock_call_streamer import FRAME_TAGS
 
 
 @pytest.fixture
-def client():
-    with TestClient(create_app()) as c:
+def client(tmp_path):
+    # An empty fixtures folder keeps these tests hermetic: text mode, even if real fixtures were generated.
+    with TestClient(create_app(fixtures_dir=tmp_path)) as c:
         yield c
 
 

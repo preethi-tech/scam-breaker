@@ -4,7 +4,7 @@ WebSockets
   /ws/ui/{session_id}               events (JSON) and audio (binary: tag byte + PCM) to the app;
                                     receives {type: stop | not_a_scam | hangup}
   /ws/mock-call/{scenario_id}       starts a mock call and runs it to the end; query: session_id, backend,
-                                    pace, show_script
+                                    pace, show_script, realtime
 REST: /healthz /api/scenarios /api/me/summary /api/me/profile /api/me/data /api/trusted-contacts /api/alerts/{id}
       /api/report/{session_id} /mock-bank/alerts
 """
@@ -12,6 +12,7 @@ import asyncio
 import contextlib
 import logging
 import uuid
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
@@ -20,7 +21,14 @@ from pydantic import BaseModel
 
 from server import logging_filter, mock_bank_api
 from server.config import settings
-from server.mock_call_streamer import ActiveCall, UiChannel, finish_call, run_scenario, start_call
+from server.mock_call_streamer import (
+    FIXTURES_DIR,
+    ActiveCall,
+    UiChannel,
+    finish_call,
+    run_scenario,
+    start_call,
+)
 from server.repository import InMemoryRepository, Repository
 from server.scenarios import SCENARIOS, scenario_summary
 
@@ -46,7 +54,7 @@ class Contact(BaseModel):
     relation: str = ""
 
 
-def create_app(repo: Repository | None = None) -> FastAPI:
+def create_app(repo: Repository | None = None, fixtures_dir: Path = FIXTURES_DIR) -> FastAPI:
     repo = repo or InMemoryRepository()
     channels: dict[str, UiChannel] = {}
     calls: dict[str, ActiveCall] = {}
@@ -155,6 +163,7 @@ def create_app(repo: Repository | None = None) -> FastAPI:
         backend: str | None = None,
         pace: float = 1.0,
         show_script: bool = True,
+        realtime: bool = True,
     ) -> None:
         await ws.accept()
         scenario = next((s for s in SCENARIOS if s["id"] == scenario_id), None)
@@ -165,11 +174,11 @@ def create_app(repo: Repository | None = None) -> FastAPI:
             await ws.close()
             return
         channel = channels.setdefault(session_id, UiChannel())
-        call = await start_call(session_id, scenario, backend, LOCAL_USER, repo, channel)
+        call = await start_call(session_id, scenario, backend, LOCAL_USER, repo, channel, fixtures_dir)
         calls[session_id] = call
         await ws.send_json({"type": "started", "session_id": session_id})
         try:
-            await run_scenario(call, pace=max(0.0, pace), show_script=show_script)
+            await run_scenario(call, pace=max(0.0, pace), show_script=show_script, realtime=realtime)
             await ws.send_json({"type": "done", "session_id": session_id})
         except WebSocketDisconnect:
             pass

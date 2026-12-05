@@ -38,6 +38,15 @@ INTERVENTION_LINE = (
     "No Indian government agency or police arrests anyone over a phone or video call. "
     "You are safe. Please hang up now and talk to your family."
 )
+# Pre-recorded versions for the offline (scripted) whisper; Gemini speaks its own. Hinglish users get Hindi.
+INTERVENTION_LINES = {
+    "en": INTERVENTION_LINE,
+    "hi": "कोई भी भारतीय सरकारी एजेंसी या पुलिस फ़ोन या वीडियो कॉल पर किसी को गिरफ़्तार नहीं करती। "
+          "आप सुरक्षित हैं। कृपया अभी फ़ोन रख दीजिए और अपने परिवार से बात कीजिए।",
+    "ta": "எந்த இந்திய அரசு அமைப்பும் காவல்துறையும் போன் அல்லது வீடியோ அழைப்பில் யாரையும் கைது செய்வதில்லை. "
+          "நீங்கள் பாதுகாப்பாக இருக்கிறீர்கள். இப்போதே அழைப்பைத் துண்டித்து உங்கள் குடும்பத்தினருடன் பேசுங்கள்.",
+}
+INTERVENTION_LANGUAGE = {"en": "en", "hi": "hi", "ta": "ta", "hinglish": "hi"}
 SYSTEM_PROMPT = f"""You are ScamBreaker, a silent guardian for live phone calls in India. Everything you hear is the \
 CALLER speaking to your user. You listen in Hindi, Tamil, English and code-mixed Indian English.
 
@@ -231,12 +240,19 @@ class GeminiLiveBackend:
 
 
 def create_backend(
-    name: str, *, session_id: str, bridge: Bridge, on_cue: CueSink, scenario: dict[str, Any] | None = None
+    name: str,
+    *,
+    session_id: str,
+    bridge: Bridge,
+    on_cue: CueSink,
+    scenario: dict[str, Any] | None = None,
+    whisper_pcm: bytes | None = None,
 ) -> GuardianBackend:
+    """whisper_pcm: a recorded intervention (24 kHz) for the scripted backend; Gemini speaks its own."""
     if name == "gemini":
         return GeminiLiveBackend(session_id, bridge, on_cue)
     if name == "scripted":
         if scenario is None:
             raise ValueError("the scripted backend needs a scenario")
-        return ScriptedBackend(scenario, bridge, on_cue)
+        return ScriptedBackend(scenario, bridge, on_cue, whisper_pcm)
     raise ValueError(f"unknown GUARDIAN_BACKEND: {name!r} (use scripted or gemini)")

@@ -1,25 +1,46 @@
-"""Runs a scripted mock call: builds the call, then feeds the scenario to the guardian turn by turn.
+"""Runs a scripted mock call: builds the call, plays the notice, then feeds the scenario turn by turn.
 
-Today this is text-injection mode: the caller's lines are sent as text, so no audio fixtures are needed.
-Fixture playback (16 kHz PCM from tests/fixtures/) plugs into run_scenario later.
+Audio mode: if tests/fixtures/<scenario_id>/<NN>_<speaker>.pcm exists (16 kHz, 16-bit, mono, made by
+scripts/synthesize_scenarios.py), the caller's audio is streamed through the bridge, so it reaches the guardian
+and the user, and the user's audio reaches only the caller. Text mode: if a fixture is missing, the caller's
+line is sent to the guardian as text, so the demo still runs without fixtures.
 
 The UI channel carries JSON events and binary audio frames: one tag byte, then 16-bit little-endian PCM.
 """
 import asyncio
 import contextlib
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from server.bridge import CALLER_AUDIO, NOTICE, WHISPER, Bridge
-from server.guardian_agent import GeminiLiveBackend, GuardianBackend, create_backend
+from server.guardian_agent import INTERVENTION_LANGUAGE, GeminiLiveBackend, GuardianBackend, create_backend
 from server.mock_bank_api import send_alert
 from server.repository import Repository
 from server.tools import SessionTools
 
+FIXTURES_DIR = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
 FRAME_TAGS = {CALLER_AUDIO: 1, WHISPER: 2, NOTICE: 3}  # first byte of every binary frame sent to the UI
-LIVE_TURN_TIMEOUT = 40.0
+CALLER_RATE = 16_000
+CHUNK_BYTES = CALLER_RATE * 2 // 10  # 100 ms of 16 kHz 16-bit mono
+TRAILING_SILENCE = b"\x00\x00" * CALLER_RATE  # 1 s, so the model's voice-activity detection ends the turn
+NOTICE_TEXT = {
+    "en": "AI scam protection is active for this call.",
+    "hi": "इस कॉल पर एआई स्कैम सुरक्षा चालू है।",
+}
+LIVE_TEXT_TURN_TIMEOUT = 40.0
+LIVE_AUDIO_TURN_TIMEOUT = 10.0  # with proactive audio the model may not answer at all, so do not wait long
 LIVE_QUIET_SECONDS = 4.0
 LIVE_MAX_SETTLE = 45.0
+
+
+def turn_fixture(fixtures_dir: Path, scenario_id: str, index: int, speaker: str) -> Path:
+    return fixtures_dir / scenario_id / f"{index:02d}_{speaker}.pcm"
+
+
+def read_fixture(path: Path) -> bytes | None:
+    return path.read_bytes() if path.is_file() else None
 
 
 class UiChannel:
@@ -68,24 +89,36 @@ class ActiveCall:
     tools: SessionTools
     guardian: GuardianBackend
     caller_leg: MockCallerLeg
+    fixtures_dir: Path
     hangup_requested: asyncio.Event = field(default_factory=asyncio.Event)
     finished: bool = False
 
 
+def has_audio(fixtures_dir: Path, scenario: dict[str, Any]) -> bool:
+    return turn_fixture(fixtures_dir, scenario["id"], 0, scenario["turns"][0]["speaker"]).is_file()
+
+
 async def start_call(
-    session_id: str, scenario: dict[str, Any], backend_name: str, user_id: str, repo: Repository, channel: UiChannel
+    session_id: str,
+    scenario: dict[str, Any],
+    backend_name: str,
+    user_id: str,
+    repo: Repository,
+    channel: UiChannel,
+    fixtures_dir: Path = FIXTURES_DIR,
 ) -> ActiveCall:
     caller_leg = MockCallerLeg()
     bridge = Bridge(session_id, caller_leg, UiLeg(channel))
     tools = SessionTools(session_id, user_id, scenario["language"], repo, channel.event, bridge, send_alert)
+    whisper = read_fixture(fixtures_dir / f"intervention_{INTERVENTION_LANGUAGE[scenario['language']]}.pcm")
     guardian = create_backend(
-        backend_name, session_id=session_id, bridge=bridge, on_cue=tools.log_cue, scenario=scenario
+        backend_name, session_id=session_id, bridge=bridge, on_cue=tools.log_cue, scenario=scenario, whisper_pcm=whisper
     )
     bridge.guardian = guardian
     tools.intervene = guardian.send_intervene
     await repo.start_session(session_id, user_id)
     await guardian.start()
-    call = ActiveCall(session_id, scenario, backend_name, channel, bridge, tools, guardian, caller_leg)
+    call = ActiveCall(session_id, scenario, backend_name, channel, bridge, tools, guardian, caller_leg, fixtures_dir)
     await channel.event({
         "type": "started",
         "session_id": session_id,
@@ -93,6 +126,7 @@ async def start_call(
         "backend": backend_name,
         "language": scenario["language"],
         "turns": len(scenario["turns"]),
+        "input": "audio" if has_audio(fixtures_dir, scenario) else "text",
     })
     return call
 
@@ -111,9 +145,29 @@ async def wait_for_cues_to_settle(
         seen = now
 
 
-async def run_scenario(call: ActiveCall, pace: float = 1.0, show_script: bool = True) -> None:
-    """Feed every turn to the guardian. Caller lines are sent as text; user lines never reach the model."""
+async def stream_pcm(send: Callable[[bytes], Awaitable[None]], pcm: bytes, realtime: bool) -> None:
+    for i in range(0, len(pcm), CHUNK_BYTES):
+        await send(pcm[i : i + CHUNK_BYTES])
+        if realtime:
+            await asyncio.sleep(0.1)
+
+
+async def play_notice(call: ActiveCall) -> None:
+    """'AI scam protection is active for this call', in English then Hindi, to both legs."""
+    played = False
+    for language in NOTICE_TEXT:
+        pcm = read_fixture(call.fixtures_dir / f"notice_{language}.pcm")
+        if pcm:
+            await call.bridge.play_notice(pcm)
+            played = True
+    await call.channel.event({"type": "notice", "text": NOTICE_TEXT["en"], "audio": played})
+
+
+async def run_scenario(call: ActiveCall, pace: float = 1.0, show_script: bool = True, realtime: bool = True) -> None:
+    """Feed every turn to the guardian. User speech never reaches the model."""
+    await play_notice(call)
     turns = call.scenario["turns"]
+    live = isinstance(call.guardian, GeminiLiveBackend)
     for index, turn in enumerate(turns):
         if call.hangup_requested.is_set():
             break
@@ -121,11 +175,17 @@ async def run_scenario(call: ActiveCall, pace: float = 1.0, show_script: bool = 
         if show_script:  # synthetic test line from the scenario file, labelled as such in the UI
             await call.channel.event({"type": "script_line", "n": index + 1, "of": len(turns),
                                       "speaker": turn["speaker"], "text": turn["text"]})
+        pcm = read_fixture(turn_fixture(call.fixtures_dir, call.scenario["id"], index, turn["speaker"]))
         if turn["speaker"] != "caller":
+            if pcm:
+                await stream_pcm(call.bridge.user_audio, pcm, realtime)
             continue
-        if isinstance(call.guardian, GeminiLiveBackend):
+        if pcm:
+            await stream_pcm(call.bridge.caller_audio, pcm + TRAILING_SILENCE, realtime)
+        elif live:
             await call.guardian.send_caller_text(turn["text"])
-            await call.guardian.wait_turn_complete(LIVE_TURN_TIMEOUT)
+        if live:
+            await call.guardian.wait_turn_complete(LIVE_AUDIO_TURN_TIMEOUT if pcm else LIVE_TEXT_TURN_TIMEOUT)
             await wait_for_cues_to_settle(call.tools)
         else:
             await call.guardian.end_caller_turn()  # the scripted backend reports this turn's labelled cues
