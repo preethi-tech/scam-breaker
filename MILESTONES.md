@@ -17,7 +17,7 @@ Project: `hackathon-prototype-516715` · Region: `asia-south1` (Cloud Run, Fires
 | M3 | Guardian backend: Gemini Live via ADK (scripted part done in M2) | Done. 3 cloud smoke tests green. | see git log |
 | M4 | Mock call streamer and fixtures | Done. Audio fixtures generated; Gemini tested on speech. | `4c2ab7a` |
 | M5 | FastAPI app, Firestore repository, auth, mock bank, REST, emulator tests | Done. 15 emulator tests green. | see git log |
-| M6 | React app | Test console built (four screens). Next: Firebase anonymous sign-in, polish | |
+| M6 | React app with Firebase sign-in | Sign-in code done, tests green. Browser check with `AUTH_REQUIRED=true` still to do. | `901a3a7` |
 | M7 | Infra and deploy files (deploy run by the user) | Not started | |
 | M8 | Zero-storage proof, privacy and demo docs | Not started | |
 
@@ -266,17 +266,35 @@ $env:FIRESTORE_EMULATOR_HOST = "localhost:8081"
 
 ## M6: React web app
 
-**Status: not started.** Needs Node 20+ (installed).
+**Status: sign-in code done** (`901a3a7` and the follow-up commit). 10 web tests and 67 Python tests pass; `npm run build` passes. Not yet verified in a browser against `AUTH_REQUIRED=true`.
+
+### As built
+- `src/firebase.ts`: Firebase from `VITE_FIREBASE_*` (api key, auth domain, project id, app id). Anonymous sign-in, run once (StrictMode runs effects twice). `onIdTokenChanged` keeps the token current, because ID tokens expire after an hour. Exports `hasFirebaseConfig`, `initializeFirebase()`, `getToken()`.
+- `src/lib/api.ts`: every REST call carries `Authorization: Bearer <token>`.
+- `src/lib/useCall.ts`: both WebSockets carry `?token=`; a 4401 close shows "the backend rejected the sign-in".
+- `src/App.tsx`: "Signing in..." until done; a clear message if sign-in fails; the header says whether the app is signed in.
+- `firebase` 13.4.0 (latest on npm, verified with `npm view`). Only `firebase/app` and `firebase/auth` are imported.
+- `npm audit`: 4 high advisories in `@grpc/grpc-js`, reached through `@firebase/firestore`. The app never imports Firestore, so it is not in the bundle. `npm audit fix --force` would downgrade Firebase to 9.14, so it was not run.
+- `web/.env.local` (git-ignored) holds the project's web config; `.env.local.example` lists the keys with placeholders.
+
+### To test sign-in end to end
+Set `AUTH_REQUIRED=true` in `.env`, restart the backend, reload the app. The header should say "Signed in anonymously", and calls should work. With `AUTH_REQUIRED=false` the backend ignores the token. Not yet clicked through in a browser.
+
+### Behavior
+- On first load, the app calls `initializeFirebase()` which checks for config. If present, signs in anonymously and stores the ID token.
+- All REST API calls include `Authorization: Bearer <token>` header.
+- WebSocket connections include `?token=<token>` query param (browsers cannot set headers on WebSockets).
+- If Firebase is not configured (`VITE_FIREBASE_*` missing), the app works without sign-in (falls back to local user on the backend).
 
 ### Files (under `web/`)
-- Vite + React + TypeScript + Tailwind scaffold. Create with `npm create vite@latest` and pin in `package-lock.json`.
+- Vite + React + TypeScript + Tailwind scaffold. Created with `npm create vite@latest` and pinned in `package-lock.json`.
 - `src/firebase.ts`: Firebase init from `VITE_FIREBASE_*`; anonymous sign-in.
-- `src/api.ts`: REST client; token attached.
-- `src/ws.ts`: UI WebSocket client; parses JSON and binary frames.
+- `src/api.ts`: REST client; token attached via Bearer header.
+- `src/lib/useCall.ts`: UI WebSocket client; token in query param.
 - `src/audio.ts`: Web Audio playback. Caller audio at 16 kHz; whisper audio at 24 kHz. Mute caller playback during a hold.
-- `src/screens/LiveCall.tsx`, `FamilyAlert.tsx`, `PrivacyDashboard.tsx`, `Report.tsx`.
-- `src/components/RiskGauge.tsx`, `CueBadges.tsx`, `WarningBanner.tsx`, `BigButton.tsx`.
-- `.env.local.example` with placeholders. `.env.local` is git-ignored.
+- `src/screens/LiveCall.tsx`, `FamilyAlert.tsx`, `Privacy.tsx`, `Report.tsx`.
+- `src/components/RiskMeter.tsx`, `CueBadges.tsx`, `Banner.tsx`.
+- `.env.local.example` with placeholders. `.env.local` is git-ignored but created with Firebase config.
 
 ### Screens
 

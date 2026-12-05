@@ -6,6 +6,7 @@ import type { UiEvent } from "./events";
 import { getToken } from "../firebase";
 
 export type Backend = "scripted" | "gemini";
+const WS_UNAUTHORIZED = 4401; // close code the backend uses when the sign-in token is missing or invalid
 
 /** Owns the two sockets of a mock call: the UI socket (events and audio) and the mock-call socket (runs the call). */
 export function useCall() {
@@ -29,20 +30,20 @@ export function useCall() {
       const sessionId = crypto.randomUUID().replaceAll("-", "");
       dispatch({ type: "connecting", sessionId, scenarioId, backend });
       player.current = new FramePlayer(); // created inside the click so the browser allows audio
-
-      const token = getToken();
-      const wsUrl = token ? `${WS_BASE}/ws/ui/${sessionId}?token=${encodeURIComponent(token)}` : `${WS_BASE}/ws/ui/${sessionId}`;
-
-      const socket = new WebSocket(wsUrl);
+      const token = getToken(); // browsers cannot set headers on a WebSocket, so the token goes in the query
+      const auth = token ? `?${new URLSearchParams({ token })}` : "";
+      const socket = new WebSocket(`${WS_BASE}/ws/ui/${sessionId}${auth}`);
       socket.binaryType = "arraybuffer";
       socket.onmessage = (message) => {
         if (typeof message.data === "string") dispatch(JSON.parse(message.data) as UiEvent);
         else player.current?.play(message.data as ArrayBuffer);
       };
       socket.onerror = () => dispatch({ type: "error", message: "cannot reach the backend; is it running?" });
+      socket.onclose = (event) => {
+        if (event.code === WS_UNAUTHORIZED) dispatch({ type: "error", message: "the backend rejected the sign-in" });
+      };
       socket.onopen = () => {
         const query = new URLSearchParams({ session_id: sessionId, backend, pace: String(pace) });
-        const token = getToken();
         if (token) query.set("token", token);
         call.current = new WebSocket(`${WS_BASE}/ws/mock-call/${scenarioId}?${query}`);
         call.current.onmessage = (m) => {

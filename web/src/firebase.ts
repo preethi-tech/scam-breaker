@@ -1,47 +1,36 @@
 import { initializeApp } from "firebase/app";
-import { Auth, getAuth, signInAnonymously } from "firebase/auth";
+import { getAuth, onIdTokenChanged, signInAnonymously } from "firebase/auth";
 
+const env = import.meta.env;
 const firebaseConfig = {
-  apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN,
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID,
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET,
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID,
-  appId: import.meta.env.VITE_FIREBASE_APP_ID,
+  apiKey: env.VITE_FIREBASE_API_KEY as string | undefined,
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN as string | undefined,
+  projectId: env.VITE_FIREBASE_PROJECT_ID as string | undefined,
+  appId: env.VITE_FIREBASE_APP_ID as string | undefined,
 };
 
-export const hasFirebaseConfig = Object.values(firebaseConfig).every((v) => v && v !== "");
-let auth: Auth | null = null;
+/** Without these values the app runs signed out, for a backend started with AUTH_REQUIRED=false. */
+export const hasFirebaseConfig = Object.values(firebaseConfig).every(Boolean);
+
 let idToken: string | null = null;
+let signingIn: Promise<void> | null = null;
 
-export async function initializeFirebase(): Promise<string | null> {
-  if (!hasFirebaseConfig) return null;
+/** Signs in anonymously, once. ID tokens expire after an hour; the listener keeps `idToken` current as the SDK refreshes it. */
+export function initializeFirebase(): Promise<void> {
+  signingIn ??= signIn();
+  return signingIn;
+}
 
-  try {
-    const app = initializeApp(firebaseConfig);
-    auth = getAuth(app);
-    const result = await signInAnonymously(auth);
-    const token = await result.user.getIdToken();
-    idToken = token;
-    return token;
-  } catch (error) {
-    console.error("Firebase sign-in failed:", error);
-    return null;
-  }
+async function signIn(): Promise<void> {
+  if (!hasFirebaseConfig) return;
+  const auth = getAuth(initializeApp(firebaseConfig));
+  onIdTokenChanged(auth, async (user) => {
+    idToken = user ? await user.getIdToken() : null;
+  });
+  const { user } = await signInAnonymously(auth);
+  idToken = await user.getIdToken();
 }
 
 export function getToken(): string | null {
   return idToken;
-}
-
-export async function refreshToken(): Promise<string | null> {
-  if (!auth || !auth.currentUser) return null;
-  try {
-    const token = await auth.currentUser.getIdToken(true);
-    idToken = token;
-    return token;
-  } catch (error) {
-    console.error("Token refresh failed:", error);
-    return null;
-  }
 }

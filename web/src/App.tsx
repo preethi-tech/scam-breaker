@@ -11,24 +11,28 @@ type Tab = (typeof TABS)[number];
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("Live call");
-  const [ready, setReady] = useState(false);
+  const [signIn, setSignIn] = useState<"pending" | "signed-in" | "signed-out" | "failed">("pending");
   const call = useCall();
 
   useEffect(() => {
-    const setup = async () => {
-      if (hasFirebaseConfig) await initializeFirebase();
-      setReady(true);
-    };
-    setup();
+    initializeFirebase().then(
+      () => setSignIn(hasFirebaseConfig ? "signed-in" : "signed-out"),
+      (error: unknown) => {
+        console.error("Firebase sign-in failed", error);
+        setSignIn("failed");
+      },
+    );
   }, []);
 
-  if (!ready) {
+  if (signIn === "pending" || signIn === "failed") {
     return (
       <div className="mx-auto max-w-3xl p-4">
-        <header className="mb-4">
-          <h1 className="text-3xl font-bold">ScamBreaker</h1>
-          <p className="text-slate-600">Signing in...</p>
-        </header>
+        <h1 className="text-3xl font-bold">ScamBreaker</h1>
+        <p className="text-slate-600" role="status">
+          {signIn === "pending"
+            ? "Signing in..."
+            : "Sign-in failed. Check that Anonymous sign-in is enabled in the Firebase console, then reload."}
+        </p>
       </div>
     );
   }
@@ -38,6 +42,9 @@ export default function App() {
       <header className="mb-4">
         <h1 className="text-3xl font-bold">ScamBreaker</h1>
         <p className="text-slate-600">Test console. Mock calls only: no real phone call is analysed.</p>
+        <p className="text-sm text-slate-500">
+          {signIn === "signed-in" ? "Signed in anonymously." : "Not signed in (no Firebase config)."}
+        </p>
       </header>
       <nav className="mb-4 flex flex-wrap gap-2" aria-label="Screens">
         {TABS.map((t) => (
