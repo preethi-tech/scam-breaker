@@ -1,21 +1,9 @@
-import json
-import pathlib
-import sys
+from collections import defaultdict
 
 import pytest
+from conftest import SCENARIOS, FakeClock, flatten_cues
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))
-from server.risk_engine import NONE, SPEAK, WARN, RiskEngine  # noqa: E402
-
-SCENARIOS = json.loads((pathlib.Path(__file__).parent / "scenarios.json").read_text())
-
-
-class FakeClock:
-    def __init__(self, t=0.0):
-        self.t = t
-
-    def __call__(self):
-        return self.t
+from server.risk_engine import CUE_TYPES, NONE, SPEAK, WARN, RiskEngine
 
 
 def run(cues, clock=None):
@@ -106,10 +94,33 @@ def test_cooldown_suppresses_intervention_for_three_minutes():
 
 # ---- batch metrics over labelled scenarios ----
 
+def test_scenarios_are_well_formed():
+    assert len(SCENARIOS) == 20
+    assert len({s["id"] for s in SCENARIOS}) == 20
+    assert sum(s["label"] == "genuine" for s in SCENARIOS) == 10
+    assert {s["language"] for s in SCENARIOS} == {"en", "hi", "ta", "hinglish"}
+    for s in SCENARIOS:
+        assert s["label"] in {"genuine", "scam"}
+        for turn in s["turns"]:
+            assert turn["speaker"] in {"caller", "user"} and turn["text"]
+            assert all(c in CUE_TYPES and 0 <= conf <= 1 for c, conf in turn["cues"])
+            # Cues come only from the caller leg: the user's speech is never analysed.
+            assert turn["speaker"] == "caller" or not turn["cues"]
+
+
 def test_scenario_set_false_positive_rate_and_recall():
-    genuine = [s for s in SCENARIOS if s["label"] == "genuine"]
-    scams = [s for s in SCENARIOS if s["label"] == "scam"]
-    fp = sum(1 for s in genuine if SPEAK in run([tuple(c) for c in s["cues"]])[1])
-    hit = sum(1 for s in scams if SPEAK in run([tuple(c) for c in s["cues"]])[1])
+    by_lang: dict[str, dict[str, int]] = defaultdict(lambda: {"genuine": 0, "fp": 0, "scam": 0, "hit": 0})
+    for s in SCENARIOS:
+        spoke = SPEAK in run(flatten_cues(s))[1]
+        row = by_lang[s["language"]]
+        row[s["label"]] += 1
+        row["fp" if s["label"] == "genuine" else "hit"] += spoke
+    print(f"\n{'language':<10}{'genuine':>8}{'spoken FP':>10}{'scams':>7}{'recall':>8}")
+    for lang, r in sorted(by_lang.items()):
+        recall = r["hit"] / r["scam"] if r["scam"] else float("nan")
+        print(f"{lang:<10}{r['genuine']:>8}{r['fp']:>10}{r['scam']:>7}{recall:>8.2f}")
+    fp = sum(r["fp"] for r in by_lang.values())
+    hits = sum(r["hit"] for r in by_lang.values())
+    scams = sum(r["scam"] for r in by_lang.values())
     assert fp == 0, "spoken false positive on a genuine call"
-    assert hit / len(scams) >= 0.95
+    assert hits / scams >= 0.95
