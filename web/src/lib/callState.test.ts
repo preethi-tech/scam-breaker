@@ -42,7 +42,7 @@ describe("call state", () => {
 
   it("keeps the family alert and finishes the call", () => {
     const done = run([
-      { type: "alert", alert_id: "a1", summary: "Possible scam call.", cue_types: ["ARREST_THREAT"], contacts: [] },
+      { type: "alert", alert_id: "a1", summary: "Possible scam call.", cue_types: ["THREAT"], contacts: [] },
       { type: "ended", outcome: "intervened", max_risk_score: 100 },
       { type: "closed", mock_caller_received: {} },
     ]);

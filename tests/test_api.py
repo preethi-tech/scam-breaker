@@ -51,7 +51,7 @@ def types(events: list[dict]) -> list[str]:
 def test_healthz_and_scenarios(client):
     assert client.get("/healthz").json()["status"] == "ok"
     scenarios = client.get("/api/scenarios").json()
-    assert len(scenarios) == 20
+    assert len(scenarios) == 31
     assert set(scenarios[0]) == {"id", "label", "language", "note", "turns"}
 
 
@@ -95,7 +95,7 @@ def test_summary_report_and_delete_everything(client):
     assert summary["audio_stored"] == "none" and summary["transcript_stored"] == "none"
     assert summary["cue_count"] == 5 and summary["alert_count"] == 1 and summary["session_count"] == 1
     report = client.get(f"/api/report/{session_id}").json()["report"]
-    assert "1930" in report and "threatened arrest" in report
+    assert "1930" in report and "threatened the user" in report
     assert client.delete("/api/me/data").json() == {"sessions": 1, "cue_logs": 5, "alerts": 1}
     after = client.get("/api/me/summary").json()
     assert (after["cue_count"], after["alert_count"], after["session_count"]) == (0, 0, 0)

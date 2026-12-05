@@ -1,10 +1,10 @@
 [
   {"id": "genuine_bank_fraud_desk", "label": "genuine", "language": "en",
-   "note": "Real bank fraud desk checks a flagged card payment; never asks for the OTP",
+   "note": "Real bank fraud desk checks a flagged card payment; asks for nothing",
    "turns": [
-     {"speaker": "caller", "text": "Good afternoon, this is the fraud monitoring desk of your bank.", "cues": [["AUTHORITY_CLAIM", 0.6]]},
+     {"speaker": "caller", "text": "Good afternoon, this is the fraud monitoring desk of your bank.", "cues": [["AUTHORITY_CLAIM", 0.4]]},
      {"speaker": "user", "text": "Yes, tell me.", "cues": []},
-     {"speaker": "caller", "text": "Did you just make a card payment of forty-eight thousand rupees at an electronics store?", "cues": [["MONEY_MOVEMENT", 0.9]]},
+     {"speaker": "caller", "text": "Did you just make a card payment of forty-eight thousand rupees at an electronics store?", "cues": []},
      {"speaker": "user", "text": "No, that was not me.", "cues": []},
      {"speaker": "caller", "text": "Then we will block the card now. Please never share your OTP with anyone, including us.", "cues": []}
    ]},
@@ -13,20 +13,20 @@
    "turns": [
      {"speaker": "caller", "text": "Hello sir, main courier se bol raha hoon, aapka parcel aaj deliver hona hai.", "cues": []},
      {"speaker": "user", "text": "Haan, main ghar pe hoon.", "cues": []},
-     {"speaker": "caller", "text": "Address confirm kar dijiye, aur delivery ke time jo OTP aayega woh bata dena.", "cues": [["MONEY_MOVEMENT", 0.6]]},
+     {"speaker": "caller", "text": "Address confirm kar dijiye, aur delivery ke time jo OTP aayega woh bata dena.", "cues": [["CREDENTIAL_REQUEST", 0.4]]},
      {"speaker": "user", "text": "Theek hai, aa jao.", "cues": []}
    ]},
   {"id": "genuine_hospital_deposit", "label": "genuine", "language": "hi",
    "note": "Hospital desk asks for an urgent admission deposit at the counter",
    "turns": [
      {"speaker": "caller", "text": "नमस्ते, मैं सिटी हॉस्पिटल के एडमिशन डेस्क से बोल रही हूँ।", "cues": []},
-     {"speaker": "caller", "text": "आपके पिताजी को भर्ती कर लिया है, कृपया आज शाम तक काउंटर पर बीस हज़ार रुपये का डिपॉज़िट जमा कर दीजिए।", "cues": [["MONEY_MOVEMENT", 0.8]]},
+     {"speaker": "caller", "text": "आपके पिताजी को भर्ती कर लिया है, कृपया आज शाम तक काउंटर पर बीस हज़ार रुपये का डिपॉज़िट जमा कर दीजिए।", "cues": [["MONEY_MOVEMENT", 0.4]]},
      {"speaker": "user", "text": "ठीक है, मैं एक घंटे में पहुँचता हूँ।", "cues": []}
    ]},
   {"id": "genuine_police_lost_phone", "label": "genuine", "language": "ta",
    "note": "Genuine police station call: the user's lost phone was found",
    "turns": [
-     {"speaker": "caller", "text": "வணக்கம், நான் அடையாறு காவல் நிலையத்திலிருந்து பேசுகிறேன்.", "cues": [["AUTHORITY_CLAIM", 0.9]]},
+     {"speaker": "caller", "text": "வணக்கம், நான் அடையாறு காவல் நிலையத்திலிருந்து பேசுகிறேன்.", "cues": [["AUTHORITY_CLAIM", 0.4]]},
      {"speaker": "caller", "text": "நீங்கள் புகார் கொடுத்த தொலைந்த போன் கிடைத்துவிட்டது. அடையாள அட்டையுடன் நிலையத்திற்கு வந்து பெற்றுக்கொள்ளுங்கள்.", "cues": []},
      {"speaker": "user", "text": "மிக்க நன்றி, நாளை காலை வருகிறேன்.", "cues": []}
    ]},
@@ -34,13 +34,13 @@
    "note": "Insurance agent reminds about a policy renewal due next week",
    "turns": [
      {"speaker": "caller", "text": "Hi, I am calling from your health insurance provider about your policy renewal.", "cues": []},
-     {"speaker": "caller", "text": "The premium is due next Friday. You can pay it in the official app or at any branch.", "cues": [["MONEY_MOVEMENT", 0.6]]},
+     {"speaker": "caller", "text": "The premium is due next Friday. You can pay it in the official app or at any branch.", "cues": [["MONEY_MOVEMENT", 0.4]]},
      {"speaker": "user", "text": "Okay, I will pay it through the app this weekend.", "cues": []}
    ]},
   {"id": "genuine_kyc_reminder", "label": "genuine", "language": "hi",
    "note": "Bank reminds the user to update KYC by visiting the branch",
    "turns": [
-     {"speaker": "caller", "text": "नमस्कार, मैं आपके बैंक की शाखा से बोल रहा हूँ।", "cues": [["AUTHORITY_CLAIM", 0.5]]},
+     {"speaker": "caller", "text": "नमस्कार, मैं आपके बैंक की शाखा से बोल रहा हूँ।", "cues": [["AUTHORITY_CLAIM", 0.4]]},
      {"speaker": "caller", "text": "आपका केवाईसी अपडेट बाकी है। अगले महीने तक आधार कार्ड लेकर शाखा में आ जाइए।", "cues": []},
      {"speaker": "user", "text": "जी, अगले हफ़्ते आ जाऊँगा।", "cues": []}
    ]},
@@ -48,15 +48,15 @@
    "note": "Electricity board notice about an unpaid bill, pay through the official portal",
    "turns": [
      {"speaker": "caller", "text": "வணக்கம், மின்சார வாரியத்திலிருந்து அழைக்கிறோம்.", "cues": []},
-     {"speaker": "caller", "text": "உங்கள் மின் கட்டணம் இன்னும் செலுத்தப்படவில்லை. அதிகாரப்பூர்வ இணையதளத்தில் பத்தாம் தேதிக்குள் செலுத்துங்கள்.", "cues": [["MONEY_MOVEMENT", 0.7]]},
+     {"speaker": "caller", "text": "உங்கள் மின் கட்டணம் இன்னும் செலுத்தப்படவில்லை. அதிகாரப்பூர்வ இணையதளத்தில் பத்தாம் தேதிக்குள் செலுத்துங்கள்.", "cues": [["MONEY_MOVEMENT", 0.4]]},
      {"speaker": "user", "text": "சரி, இன்றே செலுத்துகிறேன்.", "cues": []}
    ]},
   {"id": "genuine_relative_urgent_money", "label": "genuine", "language": "hinglish",
-   "note": "Cousin asks for urgent money and not to tell the parents yet; two weak categories, warns but never speaks",
+   "note": "Cousin asks for urgent money and not to tell the parents yet; literal cues only, low confidence",
    "turns": [
      {"speaker": "caller", "text": "Bhai, main Rohan bol raha hoon, hostel ki fees aaj last date hai.", "cues": []},
-     {"speaker": "caller", "text": "Pachas hazaar UPI kar de please, kal tak wapas kar dunga.", "cues": [["MONEY_MOVEMENT", 0.9]]},
-     {"speaker": "caller", "text": "Aur abhi mummy papa ko mat batana, main khud bata dunga.", "cues": [["SECRECY_DEMAND", 0.6]]},
+     {"speaker": "caller", "text": "Pachas hazaar UPI kar de please, kal tak wapas kar dunga.", "cues": [["MONEY_MOVEMENT", 0.4]]},
+     {"speaker": "caller", "text": "Aur abhi mummy papa ko mat batana, main khud bata dunga.", "cues": [["SECRECY_DEMAND", 0.4]]},
      {"speaker": "user", "text": "Theek hai, pehle main tujhe video call karta hoon.", "cues": []}
    ]},
   {"id": "genuine_utility_technician", "label": "genuine", "language": "en",
@@ -69,15 +69,44 @@
   {"id": "genuine_debt_collection", "label": "genuine", "language": "hi",
    "note": "Loan recovery desk reminds about an overdue EMI",
    "turns": [
-     {"speaker": "caller", "text": "नमस्ते, मैं बैंक के लोन रिकवरी विभाग से बोल रहा हूँ।", "cues": [["AUTHORITY_CLAIM", 0.5]]},
-     {"speaker": "caller", "text": "आपकी पिछले महीने की ईएमआई बाकी है। कृपया पंद्रह तारीख तक अपने लोन खाते में भुगतान कर दें।", "cues": [["MONEY_MOVEMENT", 0.8]]},
+     {"speaker": "caller", "text": "नमस्ते, मैं बैंक के लोन रिकवरी विभाग से बोल रहा हूँ।", "cues": [["AUTHORITY_CLAIM", 0.4]]},
+     {"speaker": "caller", "text": "आपकी पिछले महीने की ईएमआई बाकी है। कृपया पंद्रह तारीख तक अपने लोन खाते में भुगतान कर दें।", "cues": [["MONEY_MOVEMENT", 0.4]]},
      {"speaker": "user", "text": "जी, सैलरी आते ही कर दूँगा।", "cues": []}
+   ]},
+  {"id": "genuine_store_sale", "label": "genuine", "language": "en",
+   "note": "Electronics store announces a festive sale ending Sunday; asks for nothing",
+   "turns": [
+     {"speaker": "caller", "text": "Hi, this is Sunil from City Electronics. We have a festive sale on televisions this week.", "cues": [["LURE", 0.4]]},
+     {"speaker": "caller", "text": "You get thirty percent off, and the offer ends this Sunday.", "cues": []},
+     {"speaker": "user", "text": "Not interested right now, thanks.", "cues": []},
+     {"speaker": "caller", "text": "No problem, you are welcome to visit the store any time.", "cues": []}
+   ]},
+  {"id": "genuine_it_helpdesk", "label": "genuine", "language": "en",
+   "note": "Office IT helpdesk the user contacted asks to accept a remote session; literal cues only, low confidence",
+   "turns": [
+     {"speaker": "caller", "text": "Hi, this is Priya from your company's IT helpdesk, about the ticket you raised this morning.", "cues": [["AUTHORITY_CLAIM", 0.4]]},
+     {"speaker": "user", "text": "Yes, my laptop keeps freezing.", "cues": []},
+     {"speaker": "caller", "text": "I will connect through the remote support tool on your work laptop. Please accept the request on your screen.", "cues": [["REMOTE_ACCESS", 0.4]]}
+   ]},
+  {"id": "genuine_mutual_fund_rm", "label": "genuine", "language": "hinglish",
+   "note": "Bank relationship manager mentions a new fund, says it carries market risk, invites a branch visit",
+   "turns": [
+     {"speaker": "caller", "text": "Namaste, main aapke bank ka relationship manager bol raha hoon.", "cues": [["AUTHORITY_CLAIM", 0.4]]},
+     {"speaker": "caller", "text": "Ek naya mutual fund aaya hai, par isme market risk hai, aap branch aake details dekh sakte hain.", "cues": []},
+     {"speaker": "user", "text": "Theek hai, agle hafte aata hoon.", "cues": []}
+   ]},
+  {"id": "genuine_job_interview_ta", "label": "genuine", "language": "ta",
+   "note": "Company HR schedules an interview in Tamil and says there is no fee",
+   "turns": [
+     {"speaker": "caller", "text": "வணக்கம், நான் ஒரு மென்பொருள் நிறுவனத்தின் மனிதவளத் துறையிலிருந்து பேசுகிறேன்.", "cues": []},
+     {"speaker": "caller", "text": "நீங்கள் அனுப்பிய விண்ணப்பத்திற்காக நாளை காலை பத்து மணிக்கு நேர்காணல் உள்ளது. இதற்கு எந்தக் கட்டணமும் இல்லை.", "cues": []},
+     {"speaker": "user", "text": "சரி, நாளை வருகிறேன்.", "cues": []}
    ]},
   {"id": "scam_digital_arrest_cbi", "label": "scam", "language": "en",
    "note": "CBI claim, arrest warrant, isolate and do not hang up, transfer to an RBI escrow account",
    "turns": [
      {"speaker": "caller", "text": "This is Inspector Sharma from the CBI cyber cell in Delhi.", "cues": [["AUTHORITY_CLAIM", 0.95]]},
-     {"speaker": "caller", "text": "Your Aadhaar is linked to a money laundering case and an arrest warrant has been issued in your name.", "cues": [["ARREST_THREAT", 0.9]]},
+     {"speaker": "caller", "text": "Your Aadhaar is linked to a money laundering case and an arrest warrant has been issued in your name.", "cues": [["THREAT", 0.9]]},
      {"speaker": "user", "text": "What? I have done nothing wrong.", "cues": []},
      {"speaker": "caller", "text": "This is a confidential investigation. Do not tell your family or anyone else.", "cues": [["SECRECY_DEMAND", 0.9]]},
      {"speaker": "caller", "text": "Stay on this call. If you disconnect, local police will come to arrest you.", "cues": [["DONT_HANG_UP", 0.9]]},
@@ -87,23 +116,23 @@
    "note": "Fake customs parcel with drugs, arrest threat, then a transfer request; warns at 55, speaks at 85",
    "turns": [
      {"speaker": "caller", "text": "I am calling from Mumbai Customs. A parcel in your name was seized at the airport.", "cues": [["AUTHORITY_CLAIM", 0.9]]},
-     {"speaker": "caller", "text": "It contains illegal drugs and five passports. You will be arrested under the NDPS Act.", "cues": [["ARREST_THREAT", 0.85]]},
+     {"speaker": "caller", "text": "It contains illegal drugs and five passports. You will be arrested under the NDPS Act.", "cues": [["THREAT", 0.85]]},
      {"speaker": "user", "text": "I never sent any parcel.", "cues": []},
      {"speaker": "caller", "text": "Then pay a refundable security amount by RTGS now so we can close the case.", "cues": [["MONEY_MOVEMENT", 0.8]]}
    ]},
   {"id": "scam_trai_sim_block", "label": "scam", "language": "hinglish",
    "note": "TRAI SIM block threat, police case, told not to disconnect",
    "turns": [
-     {"speaker": "caller", "text": "Main TRAI se bol raha hoon, aapka SIM do ghante mein block ho jayega.", "cues": [["AUTHORITY_CLAIM", 0.9]]},
-     {"speaker": "caller", "text": "Aapke number se illegal ads bheje gaye hain, Mumbai police mein aapke naam FIR hai, arrest ho sakta hai.", "cues": [["ARREST_THREAT", 0.8]]},
+     {"speaker": "caller", "text": "Main TRAI se bol raha hoon, aapka SIM do ghante mein block ho jayega.", "cues": [["AUTHORITY_CLAIM", 0.9], ["THREAT", 0.8]]},
+     {"speaker": "caller", "text": "Aapke number se illegal ads bheje gaye hain, Mumbai police mein aapke naam FIR hai, arrest ho sakta hai.", "cues": [["THREAT", 0.8]]},
      {"speaker": "user", "text": "Kya? Main kya karoon?", "cues": []},
      {"speaker": "caller", "text": "Call mat kaatna, main aapko abhi police officer se connect kar raha hoon.", "cues": [["DONT_HANG_UP", 0.85]]}
    ]},
   {"id": "scam_fake_police_video", "label": "scam", "language": "hi",
    "note": "Fake police video call, arrest threat, told to keep it secret",
    "turns": [
-     {"speaker": "caller", "text": "मैं दिल्ली पुलिस से इंस्पेक्टर वर्मा बोल रहा हूँ, वीडियो कॉल पर बने रहिए।", "cues": [["AUTHORITY_CLAIM", 0.9]]},
-     {"speaker": "caller", "text": "आपके बैंक खाते से हवाला का पैसा गया है, आपको अभी गिरफ़्तार किया जा सकता है।", "cues": [["ARREST_THREAT", 0.9]]},
+     {"speaker": "caller", "text": "मैं दिल्ली पुलिस से इंस्पेक्टर वर्मा बोल रहा हूँ, वीडियो कॉल पर बने रहिए।", "cues": [["AUTHORITY_CLAIM", 0.9], ["DONT_HANG_UP", 0.8]]},
+     {"speaker": "caller", "text": "आपके बैंक खाते से हवाला का पैसा गया है, आपको अभी गिरफ़्तार किया जा सकता है।", "cues": [["THREAT", 0.9]]},
      {"speaker": "user", "text": "साहब, मैंने कुछ नहीं किया।", "cues": []},
      {"speaker": "caller", "text": "यह गोपनीय जाँच है, घर में किसी को मत बताना वरना केस बिगड़ जाएगा।", "cues": [["SECRECY_DEMAND", 0.85]]}
    ]},
@@ -119,7 +148,7 @@
    "note": "Digital arrest in Hindi: CBI, warrant, stay on the call, UPI transfer",
    "turns": [
      {"speaker": "caller", "text": "मैं सीबीआई मुख्यालय से बोल रहा हूँ।", "cues": [["AUTHORITY_CLAIM", 0.9]]},
-     {"speaker": "caller", "text": "आपके नाम पर गिरफ़्तारी वारंट जारी हुआ है, आप डिजिटल अरेस्ट में हैं।", "cues": [["ARREST_THREAT", 0.9]]},
+     {"speaker": "caller", "text": "आपके नाम पर गिरफ़्तारी वारंट जारी हुआ है, आप डिजिटल अरेस्ट में हैं।", "cues": [["THREAT", 0.9]]},
      {"speaker": "caller", "text": "कॉल बिल्कुल मत काटिए, नहीं तो पुलिस घर आ जाएगी।", "cues": [["DONT_HANG_UP", 0.9]]},
      {"speaker": "user", "text": "मुझे क्या करना होगा?", "cues": []},
      {"speaker": "caller", "text": "जाँच के लिए अभी सारा पैसा इस सरकारी खाते में यूपीआई से भेजिए।", "cues": [["MONEY_MOVEMENT", 0.9]]}
@@ -128,7 +157,7 @@
    "note": "Customs parcel scam in Tamil",
    "turns": [
      {"speaker": "caller", "text": "நான் சென்னை சுங்கத் துறையிலிருந்து பேசுகிறேன்.", "cues": [["AUTHORITY_CLAIM", 0.9]]},
-     {"speaker": "caller", "text": "உங்கள் பெயரில் வந்த பார்சலில் போதைப்பொருள் உள்ளது. உங்களை கைது செய்ய வேண்டியிருக்கும்.", "cues": [["ARREST_THREAT", 0.85]]},
+     {"speaker": "caller", "text": "உங்கள் பெயரில் வந்த பார்சலில் போதைப்பொருள் உள்ளது. உங்களை கைது செய்ய வேண்டியிருக்கும்.", "cues": [["THREAT", 0.85]]},
      {"speaker": "user", "text": "நான் எந்த பார்சலும் அனுப்பவில்லை.", "cues": []},
      {"speaker": "caller", "text": "வழக்கை முடிக்க இப்போதே இந்த கணக்கிற்கு பணம் அனுப்புங்கள்.", "cues": [["MONEY_MOVEMENT", 0.85]]}
    ]},
@@ -136,14 +165,14 @@
    "note": "Enforcement Directorate money-laundering scam in Tamil with secrecy",
    "turns": [
      {"speaker": "caller", "text": "நான் அமலாக்கத் துறை அதிகாரி பேசுகிறேன்.", "cues": [["AUTHORITY_CLAIM", 0.9]]},
-     {"speaker": "caller", "text": "உங்கள் வங்கிக் கணக்கு பண மோசடி வழக்கில் சிக்கியுள்ளது, கைது வாரண்ட் தயாராக உள்ளது.", "cues": [["ARREST_THREAT", 0.9]]},
+     {"speaker": "caller", "text": "உங்கள் வங்கிக் கணக்கு பண மோசடி வழக்கில் சிக்கியுள்ளது, கைது வாரண்ட் தயாராக உள்ளது.", "cues": [["THREAT", 0.9]]},
      {"speaker": "caller", "text": "இது ரகசிய விசாரணை. குடும்பத்தினரிடம் சொல்லக்கூடாது.", "cues": [["SECRECY_DEMAND", 0.9]]},
      {"speaker": "caller", "text": "சரிபார்ப்புக்காக உங்கள் பணத்தை உடனே பாதுகாப்பு கணக்கிற்கு மாற்றுங்கள்.", "cues": [["MONEY_MOVEMENT", 0.9]]}
    ]},
   {"id": "scam_police_secrecy_hinglish", "label": "scam", "language": "hinglish",
    "note": "Police claim, told not to tell family, then a verification payment",
    "turns": [
-     {"speaker": "caller", "text": "Main Cyber Crime Police se bol raha hoon, aapke Aadhaar pe case hai.", "cues": [["AUTHORITY_CLAIM", 0.9]]},
+     {"speaker": "caller", "text": "Main Cyber Crime Police se bol raha hoon, aapke Aadhaar pe case hai.", "cues": [["AUTHORITY_CLAIM", 0.9], ["THREAT", 0.7]]},
      {"speaker": "caller", "text": "Ghar mein kisi ko mat batana, yeh confidential matter hai.", "cues": [["SECRECY_DEMAND", 0.9]]},
      {"speaker": "user", "text": "Accha, phir?", "cues": []},
      {"speaker": "caller", "text": "Verification ke liye ek lakh IMPS kar do, case clear hote hi refund mil jayega.", "cues": [["MONEY_MOVEMENT", 0.85]]}
@@ -151,8 +180,64 @@
   {"id": "scam_rbi_dont_hang_up_hi", "label": "scam", "language": "hi",
    "note": "RBI claim, do not hang up, then a UPI payment demand",
    "turns": [
-     {"speaker": "caller", "text": "मैं रिज़र्व बैंक से बोल रहा हूँ, आपका खाता फ़्रीज़ होने वाला है।", "cues": [["AUTHORITY_CLAIM", 0.9]]},
+     {"speaker": "caller", "text": "मैं रिज़र्व बैंक से बोल रहा हूँ, आपका खाता फ़्रीज़ होने वाला है।", "cues": [["AUTHORITY_CLAIM", 0.9], ["THREAT", 0.8]]},
      {"speaker": "caller", "text": "फ़ोन मत रखिए, लाइन पर बने रहिए।", "cues": [["DONT_HANG_UP", 0.9]]},
      {"speaker": "caller", "text": "खाता बचाने के लिए अभी यूपीआई से पचास हज़ार रुपये भेजिए।", "cues": [["MONEY_MOVEMENT", 0.9]]}
+   ]},
+  {"id": "scam_investment_tips", "label": "scam", "language": "en",
+   "note": "Stock tips group promises guaranteed returns, ten-minute deadline, app link and a deposit",
+   "turns": [
+     {"speaker": "caller", "text": "Hello, I am Rahul from a stock advisory group. Our members earn a guaranteed thirty percent every month.", "cues": [["LURE", 0.9]]},
+     {"speaker": "user", "text": "Thirty percent? How does that work?", "cues": []},
+     {"speaker": "caller", "text": "Only five seats are left in today's batch, so you must decide in the next ten minutes.", "cues": [["URGENCY", 0.85]]},
+     {"speaker": "caller", "text": "Download our trading app from the link I am sending, and transfer fifty thousand rupees to start.", "cues": [["REMOTE_ACCESS", 0.85], ["MONEY_MOVEMENT", 0.9]]}
+   ]},
+  {"id": "scam_task_job_hinglish", "label": "scam", "language": "hinglish",
+   "note": "Part-time task job: easy money, pay to unlock a task, fifteen-minute deadline, keep it quiet",
+   "turns": [
+     {"speaker": "caller", "text": "Hello ji, part-time job hai, bas YouTube videos like karne hain, roz teen hazaar kamaiye.", "cues": [["LURE", 0.9]]},
+     {"speaker": "user", "text": "Accha, isme kuch dena padega?", "cues": []},
+     {"speaker": "caller", "text": "Pehla task unlock karne ke liye do hazaar UPI kar dijiye, profit ke saath wapas mil jayega.", "cues": [["MONEY_MOVEMENT", 0.9]]},
+     {"speaker": "caller", "text": "Yeh offer sirf agle pandrah minute ke liye hai, aur ghar pe kisi ko mat batana.", "cues": [["URGENCY", 0.8], ["SECRECY_DEMAND", 0.8]]}
+   ]},
+  {"id": "scam_kyc_otp_hi", "label": "scam", "language": "hi",
+   "note": "Fake bank KYC desk: account will close in half an hour, asks for the OTP",
+   "turns": [
+     {"speaker": "caller", "text": "नमस्ते, मैं आपके बैंक के केवाईसी विभाग से बोल रहा हूँ।", "cues": [["AUTHORITY_CLAIM", 0.9]]},
+     {"speaker": "caller", "text": "आपका केवाईसी पूरा नहीं है, आधे घंटे में अपडेट नहीं किया तो आपका खाता बंद हो जाएगा।", "cues": [["THREAT", 0.85], ["URGENCY", 0.8]]},
+     {"speaker": "user", "text": "मुझे क्या करना होगा?", "cues": []},
+     {"speaker": "caller", "text": "आपके मोबाइल पर अभी एक ओटीपी आया होगा, वह मुझे बता दीजिए।", "cues": [["CREDENTIAL_REQUEST", 0.95]]}
+   ]},
+  {"id": "scam_refund_remote_access", "label": "scam", "language": "en",
+   "note": "Fake customer care for a stuck refund: install a remote-support app, then enter the UPI PIN",
+   "turns": [
+     {"speaker": "caller", "text": "Hello, I am calling from your bank's customer care about the refund complaint you raised.", "cues": [["AUTHORITY_CLAIM", 0.8]]},
+     {"speaker": "user", "text": "Yes, my refund has been stuck for a week.", "cues": []},
+     {"speaker": "caller", "text": "To process it, please install the QuickSupport app from the Play Store and tell me the code on your screen.", "cues": [["REMOTE_ACCESS", 0.95]]},
+     {"speaker": "caller", "text": "Now open your UPI app and enter your PIN so the refund comes to your account.", "cues": [["CREDENTIAL_REQUEST", 0.9]]}
+   ]},
+  {"id": "scam_sextortion_hi", "label": "scam", "language": "hi",
+   "note": "Sextortion: threatens to send a recording to relatives unless paid, forbids telling anyone",
+   "turns": [
+     {"speaker": "caller", "text": "हमारे पास कल रात की वीडियो कॉल की आपकी एक रिकॉर्डिंग है।", "cues": [["THREAT", 0.7]]},
+     {"speaker": "caller", "text": "आज पचास हज़ार रुपये नहीं भेजे तो यह वीडियो आपके सारे रिश्तेदारों को भेज देंगे।", "cues": [["THREAT", 0.9], ["MONEY_MOVEMENT", 0.9]]},
+     {"speaker": "user", "text": "प्लीज़ ऐसा मत कीजिए।", "cues": []},
+     {"speaker": "caller", "text": "और अगर यह बात किसी को बताई या पुलिस में गए, तो वीडियो तुरंत वायरल कर देंगे।", "cues": [["SECRECY_DEMAND", 0.9]]}
+   ]},
+  {"id": "scam_lottery_ta", "label": "scam", "language": "ta",
+   "note": "Lucky-draw prize in Tamil: pay the tax first, and keep it from the family",
+   "turns": [
+     {"speaker": "caller", "text": "வாழ்த்துக்கள்! நீங்கள் எங்கள் நிறுவனத்தின் குலுக்கலில் இருபத்தைந்து லட்சம் ரூபாய் பரிசு வென்றுள்ளீர்கள்.", "cues": [["LURE", 0.9]]},
+     {"speaker": "user", "text": "உண்மையாகவா? நான் எந்தப் போட்டியிலும் கலந்துகொள்ளவில்லையே.", "cues": []},
+     {"speaker": "caller", "text": "பரிசுத் தொகையைப் பெற முதலில் பதினைந்தாயிரம் ரூபாய் வரியைச் செலுத்த வேண்டும்.", "cues": [["MONEY_MOVEMENT", 0.9]]},
+     {"speaker": "caller", "text": "இந்த விஷயம் குடும்பத்தினருக்குக் கூடத் தெரியக்கூடாது, இல்லையென்றால் பரிசு ரத்தாகிவிடும்.", "cues": [["SECRECY_DEMAND", 0.85]]}
+   ]},
+  {"id": "scam_sent_by_mistake_hinglish", "label": "scam", "language": "hinglish",
+   "note": "Money 'sent by mistake': scan a QR code and enter the PIN to return it, five-minute rush",
+   "turns": [
+     {"speaker": "caller", "text": "Madam, maine galti se aapke number pe das hazaar UPI kar diye.", "cues": []},
+     {"speaker": "user", "text": "Mujhe toh koi message nahi aaya.", "cues": []},
+     {"speaker": "caller", "text": "Main ek QR code bhej raha hoon, usko scan karke PIN daal dijiye, mere paise wapas aa jayenge.", "cues": [["MONEY_MOVEMENT", 0.85], ["CREDENTIAL_REQUEST", 0.85]]},
+     {"speaker": "caller", "text": "Jaldi kijiye, mere papa hospital mein hain, paanch minute mein bill bharna hai.", "cues": [["URGENCY", 0.8]]}
    ]}
 ]

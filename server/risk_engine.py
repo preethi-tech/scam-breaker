@@ -10,13 +10,22 @@ from dataclasses import dataclass, field
 
 from server.config import settings
 
-CUE_WEIGHTS = {
+# Cues are scam tactics, not scam types, so a new scam built from old tactics is still caught.
+# Pressure: how the caller pushes the user. Harm: what the caller asks the user to do.
+PRESSURE_WEIGHTS = {
     "AUTHORITY_CLAIM": 25,
-    "ARREST_THREAT": 30,
+    "THREAT": 30,
     "SECRECY_DEMAND": 35,
     "DONT_HANG_UP": 20,
-    "MONEY_MOVEMENT": 30,
+    "URGENCY": 15,
+    "LURE": 25,
 }
+HARM_WEIGHTS = {
+    "MONEY_MOVEMENT": 30,
+    "CREDENTIAL_REQUEST": 30,
+    "REMOTE_ACCESS": 30,
+}
+CUE_WEIGHTS = PRESSURE_WEIGHTS | HARM_WEIGHTS
 CUE_TYPES = tuple(CUE_WEIGHTS)
 
 NONE = "none"

@@ -53,21 +53,21 @@ async def test_session_lifecycle_keeps_only_the_minimal_fields(repo):
 
 async def test_cue_logs_hold_exactly_four_fields_and_come_back_in_order(repo):
     await repo.start_session("s1", "u1")
-    for cue in ("AUTHORITY_CLAIM", "ARREST_THREAT", "MONEY_MOVEMENT"):
+    for cue in ("AUTHORITY_CLAIM", "THREAT", "MONEY_MOVEMENT"):
         await repo.add_cue_log("s1", cue)
     await repo.add_cue_log("other", "SECRECY_DEMAND")
     stored = await docs(repo, "cue_logs")
     assert all(set(d) == CUE_LOG_KEYS for d in stored)
     logs = await repo.session_cue_logs("s1")
-    assert [d["cue_type"] for d in logs] == ["AUTHORITY_CLAIM", "ARREST_THREAT", "MONEY_MOVEMENT"]
+    assert [d["cue_type"] for d in logs] == ["AUTHORITY_CLAIM", "THREAT", "MONEY_MOVEMENT"]
     assert all(close_to(d["expireAt"], d["timestamp"] + timedelta(days=7)) for d in logs)
 
 
 async def test_alert_roundtrip(repo):
-    alert_id = await repo.add_alert("u1", "s1", "Possible scam call.", ["ARREST_THREAT"])
+    alert_id = await repo.add_alert("u1", "s1", "Possible scam call.", ["THREAT"])
     alert = await repo.get_alert(alert_id)
     assert alert["id"] == alert_id and alert["summary"] == "Possible scam call."
-    assert alert["cue_types"] == ["ARREST_THREAT"] and "expireAt" in alert
+    assert alert["cue_types"] == ["THREAT"] and "expireAt" in alert
     assert await repo.get_alert("missing") is None
 
 
@@ -88,8 +88,8 @@ async def test_trusted_contacts_are_per_user(repo):
 async def test_delete_everything_is_immediate_and_per_user(repo):
     for n in range(35):  # more than Firestore's 30-value "in" limit, to exercise chunking
         await repo.start_session(f"a{n}", "u1")
-        await repo.add_cue_log(f"a{n}", "ARREST_THREAT")
-    await repo.add_alert("u1", "a0", "Possible scam call.", ["ARREST_THREAT"])
+        await repo.add_cue_log(f"a{n}", "THREAT")
+    await repo.add_alert("u1", "a0", "Possible scam call.", ["THREAT"])
     await repo.start_session("b0", "u2")
     await repo.add_cue_log("b0", "AUTHORITY_CLAIM")
     await repo.put_profile("u1", {"name": "A. Kumar"})
@@ -134,7 +134,7 @@ async def test_full_call_and_delete_everything_on_firestore(tmp_path):
         async with httpx.AsyncClient(base_url=base) as http:
             summary = (await http.get("/api/me/summary")).json()
             assert (summary["cue_count"], summary["alert_count"], summary["session_count"]) == (5, 1, 1)
-            assert "threatened arrest" in (await http.get(f"/api/report/{session_id}")).json()["report"]
+            assert "threatened the user" in (await http.get(f"/api/report/{session_id}")).json()["report"]
             assert (await http.delete("/api/me/data")).json() == {"sessions": 1, "cue_logs": 5, "alerts": 1}
             assert (await http.get("/api/me/summary")).json()["cue_count"] == 0
     finally:

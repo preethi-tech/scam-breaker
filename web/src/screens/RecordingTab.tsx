@@ -9,7 +9,7 @@ import { RiskMeter } from "../components/RiskMeter";
 import { Button, Card, Icon, LANGUAGES, LanguagePicker, RoundButton, formatClock } from "../components/ui";
 import { useElapsed, type SummaryActions } from "./shared";
 
-const FEATURED = ["scam_digital_arrest_cbi", "scam_customs_parcel", "genuine_bank_fraud_desk", "genuine_courier_otp"];
+const FEATURED = ["scam_digital_arrest_cbi", "scam_investment_tips", "scam_kyc_otp_hi", "genuine_courier_otp"];
 const LANGUAGE_NAMES: Record<string, string> = { en: "English", hi: "Hindi", ta: "Tamil", hinglish: "Hinglish" };
 
 type Choice = { kind: "scenario"; id: string } | { kind: "file"; recording: Recording };

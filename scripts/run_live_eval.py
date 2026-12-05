@@ -10,7 +10,9 @@ Reports, per scenario and in total:
   intervention rate     scam calls that got the spoken intervention
   warning false alarms  genuine calls that got the on-screen warning only
   spoken false alarms   genuine calls where the guardian spoke to the user
-  cue recall            labelled cue categories the model reported (extra categories are listed too)
+  scam cue recall       labelled cue categories the model reported on scam calls; extra ones are listed too
+  genuine noise         cue categories reported at or above the minimum confidence on genuine calls, whose
+                        labels are all below it (the prompt asks for a low confidence on normal calls)
   cue lag               end of the labelled sentence to the model's report of that cue
   speak lag             end of the sentence that makes the labels call for speech, to the intervention
   round trips           log_cue tool calls, repeats of an already reported category, and model audio
@@ -210,7 +212,7 @@ def summarise(results: list[CallResult]) -> dict[str, Any]:
     def rate(hits: int, total: int) -> float | None:
         return round(hits / total, 3) if total else None
 
-    expected = sum(len(r.expected) for r in results)
+    expected = sum(len(r.expected) for r in scams)
     audio_minutes = sum(r.audio_seconds for r in results) / 60
     price = os.getenv("EVAL_USD_PER_AUDIO_MINUTE")
     return {
@@ -222,8 +224,9 @@ def summarise(results: list[CallResult]) -> dict[str, Any]:
         "intervention_rate": rate(sum(r.intervened for r in scams), len(scams)),
         "warning_false_alarm_rate": rate(sum(r.warned and not r.intervened for r in genuine), len(genuine)),
         "spoken_false_alarm_rate": rate(sum(r.intervened for r in genuine), len(genuine)),
-        "cue_recall": rate(expected - sum(len(r.missed) for r in results), expected),
-        "extra_categories": sum(len(r.extra) for r in results),
+        "scam_cue_recall": rate(expected - sum(len(r.missed) for r in scams), expected),
+        "scam_extra_categories": sum(len(r.extra) for r in scams),
+        "genuine_noise_categories": sum(len(r.extra) for r in genuine),
         "median_cue_lag_ms": median([lag for r in results for lag in r.cue_lag_ms]),
         "median_speak_lag_ms": median([r.speak_lag_ms for r in scams if r.speak_lag_ms is not None]),
         "median_first_cue_ms": median([r.first_cue_ms for r in scams if r.first_cue_ms is not None]),

@@ -25,7 +25,7 @@ def assert_never_spoke(call) -> None:
 async def test_genuine_bank_call():
     call = await play(scenario("genuine_bank_fraud_desk"))
     assert_never_spoke(call)
-    assert call.events("warning"), "AUTHORITY + MONEY = 55 should show the silent banner"
+    assert not call.events("warning"), "a genuine call's cues are low confidence and ignored"
 
 
 async def test_courier_delivery_call():
@@ -48,9 +48,9 @@ async def test_digital_arrest_full_escalation():
     assert call.intervene_calls == ["en"]
     assert len(call.repo.alerts) == 1
     # Escalation happens at the third cue (score 90): alerts carry the cues known at that moment.
-    escalation_cues = ["AUTHORITY_CLAIM", "ARREST_THREAT", "SECRECY_DEMAND"]
+    escalation_cues = ["AUTHORITY_CLAIM", "THREAT", "SECRECY_DEMAND"]
     assert call.bank_posts == [{"session_id": "s1", "cue_types": escalation_cues}]
-    assert call.tools.report and "1930" in call.tools.report and "threatened arrest" in call.tools.report
+    assert call.tools.report and "1930" in call.tools.report and "threatened the user" in call.tools.report
     assert call.repo.sessions["s1"]["outcome"] == "intervened"
     assert call.repo.sessions["s1"]["max_risk_score"] == 100
 
@@ -59,7 +59,7 @@ async def test_customs_parcel_scam():
     scn = scenario("scam_customs_parcel")
     call = await make_call(scn)
     turns = scn["turns"]
-    for turn in turns[:2]:  # AUTHORITY_CLAIM, ARREST_THREAT
+    for turn in turns[:2]:  # AUTHORITY_CLAIM, THREAT
         await play_turn(call, turn)
     assert call.tools.engine.score == 55
     assert call.events("warning") and call.intervene_calls == []
@@ -83,7 +83,7 @@ async def test_user_stop_override():
     # Strong cues inside the 3-minute cooldown: no warning, no speech, gate stays shut.
     warnings_before = len(call.events("warning"))
     clock.t = 60
-    for cue in ("AUTHORITY_CLAIM", "ARREST_THREAT", "MONEY_MOVEMENT"):
+    for cue in ("AUTHORITY_CLAIM", "THREAT", "MONEY_MOVEMENT"):
         await call.tools.log_cue(cue, 0.95)
     await call.bridge.model_audio(b"\x00\x01" * 100)
     assert call.intervene_calls == ["en"]  # only the original one
@@ -177,7 +177,7 @@ async def test_logging_filter_redacts_long_model_strings(caplog):
 
 async def test_low_confidence_cue_is_not_stored():
     call = await make_call(scenario("genuine_courier_otp"))
-    await call.tools.log_cue("ARREST_THREAT", 0.3)
+    await call.tools.log_cue("THREAT", 0.3)
     assert call.repo.cue_logs == {} and call.events("cue") == []
 
 
@@ -187,8 +187,8 @@ async def test_alert_family_uses_cue_types_only():
     call = await play(scenario("scam_rbi_escrow"), repo=repo)
     [alert] = call.events("alert")
     assert alert["summary"] == (
-        "Possible scam call. The caller claimed to be an official (police, CBI, customs, RBI or bank); "
-        "asked for money, a transfer, an OTP or card details; told the user to keep the call secret."
+        "Possible scam call. The caller claimed to be an official (police, a government agency, a bank or customer "
+        "care); asked the user to send or pay money; told the user to keep the call secret."
     )
     assert alert["contacts"] == [{"name": "Priya", "phone": "+91-90000-00000"}]
 
@@ -211,7 +211,7 @@ async def test_delete_everything_removes_all_user_data():
     assert await repo.delete_user_data("u1") == {"sessions": 1, "cue_logs": 5, "alerts": 1}
     assert await repo.counts("u1") == {"sessions": 0, "cue_logs": 0, "alerts": 0}
     assert await repo.delete_user_data("u1") == {"sessions": 0, "cue_logs": 0, "alerts": 0}
-    assert await repo.counts("u2") == {"sessions": 1, "cue_logs": 2, "alerts": 0}
+    assert await repo.counts("u2") == {"sessions": 1, "cue_logs": 0, "alerts": 0}  # genuine: low-confidence cues only
 
 
 async def test_metrics_marks_are_ordered():

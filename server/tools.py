@@ -20,11 +20,15 @@ IST = timezone(timedelta(hours=5, minutes=30), "IST")
 
 # Plain-language description of each cue, used in family alerts and the 1930 report.
 CUE_PHRASES = {
-    "AUTHORITY_CLAIM": "claimed to be an official (police, CBI, customs, RBI or bank)",
-    "ARREST_THREAT": "threatened arrest",
+    "AUTHORITY_CLAIM": "claimed to be an official (police, a government agency, a bank or customer care)",
+    "THREAT": "threatened the user (arrest, a blocked account or SIM, or leaked photos)",
     "SECRECY_DEMAND": "told the user to keep the call secret",
     "DONT_HANG_UP": "told the user not to hang up",
-    "MONEY_MOVEMENT": "asked for money, a transfer, an OTP or card details",
+    "URGENCY": "pressured the user to act within minutes",
+    "LURE": "offered a prize, refund, job or guaranteed returns",
+    "MONEY_MOVEMENT": "asked the user to send or pay money",
+    "CREDENTIAL_REQUEST": "asked for an OTP, PIN, card details or password",
+    "REMOTE_ACCESS": "asked the user to install an app, share the screen or open a link",
 }
 
 UiSink = Callable[[dict[str, Any]], Awaitable[None]]

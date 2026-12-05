@@ -21,7 +21,7 @@ from server.repository import InMemoryRepository
 
 CALLER_PCM = b"\x11\x01" * 800  # 100 ms at 16 kHz
 USER_PCM = b"\x22\x02" * 800
-ESCALATE = [("AUTHORITY_CLAIM", 0.9), ("ARREST_THREAT", 0.9), ("SECRECY_DEMAND", 0.9)]  # 90: speak
+ESCALATE = [("AUTHORITY_CLAIM", 0.9), ("THREAT", 0.9), ("SECRECY_DEMAND", 0.9)]  # 90: speak
 
 
 def drain(queue: asyncio.Queue) -> list:
@@ -108,8 +108,8 @@ async def test_notice_still_plays_if_the_page_never_reports_ready(tmp_path):
 
 def test_caller_view_hides_everything_but_hold_resume_and_end():
     hidden = [
-        {"type": "risk", "score": 55, "level": "medium", "cues": ["ARREST_THREAT"], "cooldown": False},
-        {"type": "cue", "cue_type": "ARREST_THREAT", "confidence": 0.9},
+        {"type": "risk", "score": 55, "level": "medium", "cues": ["THREAT"], "cooldown": False},
+        {"type": "cue", "cue_type": "THREAT", "confidence": 0.9},
         {"type": "warning", "score": 55},
         {"type": "alert", "alert_id": "a", "summary": "s", "cue_types": [], "contacts": []},
         {"type": "started", "input": "mic"},

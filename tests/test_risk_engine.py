@@ -39,7 +39,7 @@ def test_bank_fraud_team_warns_but_never_speaks():
 # ---- scams: escalation ----
 
 def test_digital_arrest_full_escalation_speaks():
-    eng, d = run([("AUTHORITY_CLAIM", 0.95), ("ARREST_THREAT", 0.9), ("SECRECY_DEMAND", 0.9),
+    eng, d = run([("AUTHORITY_CLAIM", 0.95), ("THREAT", 0.9), ("SECRECY_DEMAND", 0.9),
                   ("DONT_HANG_UP", 0.9), ("MONEY_MOVEMENT", 0.9)])
     assert eng.score == 100
     assert d[-1] == SPEAK
@@ -48,7 +48,7 @@ def test_digital_arrest_full_escalation_speaks():
 def test_two_categories_below_75_do_not_speak():
     # Customs-parcel case: AUTHORITY + ARREST = 55. The spec's rule holds
     # speech until score >= 75, so this warns; the transfer request pushes it over.
-    eng, d = run([("AUTHORITY_CLAIM", 0.9), ("ARREST_THREAT", 0.85)])
+    eng, d = run([("AUTHORITY_CLAIM", 0.9), ("THREAT", 0.85)])
     assert d[-1] == WARN
     eng.add_cue("MONEY_MOVEMENT", 0.8)
     assert eng.decide() == SPEAK
@@ -60,7 +60,7 @@ def test_single_category_never_speaks_even_at_max_repeats():
 
 
 def test_low_confidence_cue_is_ignored():
-    eng, d = run([("AUTHORITY_CLAIM", 0.3), ("ARREST_THREAT", 0.4)])
+    eng, d = run([("AUTHORITY_CLAIM", 0.3), ("THREAT", 0.4)])
     assert eng.score == 0 and d == [NONE, NONE]
 
 
@@ -82,11 +82,11 @@ def test_user_stop_resets_score_and_clears_cues():
 
 def test_cooldown_suppresses_intervention_for_three_minutes():
     clock = FakeClock()
-    eng, _ = run([("AUTHORITY_CLAIM", 0.9), ("ARREST_THREAT", 0.9), ("MONEY_MOVEMENT", 0.9)], clock)
+    eng, _ = run([("AUTHORITY_CLAIM", 0.9), ("THREAT", 0.9), ("MONEY_MOVEMENT", 0.9)], clock)
     eng.reset()
     clock.t = 60
     assert eng.add_cue("AUTHORITY_CLAIM", 0.9) == NONE
-    eng.add_cue("ARREST_THREAT", 0.9)
+    eng.add_cue("THREAT", 0.9)
     assert eng.add_cue("MONEY_MOVEMENT", 0.9) == NONE
     clock.t = 181
     assert eng.decide() == SPEAK
@@ -95,9 +95,9 @@ def test_cooldown_suppresses_intervention_for_three_minutes():
 # ---- batch metrics over labelled scenarios ----
 
 def test_scenarios_are_well_formed():
-    assert len(SCENARIOS) == 20
-    assert len({s["id"] for s in SCENARIOS}) == 20
-    assert sum(s["label"] == "genuine" for s in SCENARIOS) == 10
+    assert len(SCENARIOS) == 31
+    assert len({s["id"] for s in SCENARIOS}) == 31
+    assert sum(s["label"] == "genuine" for s in SCENARIOS) == 14
     assert {s["language"] for s in SCENARIOS} == {"en", "hi", "ta", "hinglish"}
     for s in SCENARIOS:
         assert s["label"] in {"genuine", "scam"}

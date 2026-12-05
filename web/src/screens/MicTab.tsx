@@ -7,9 +7,9 @@ import { Button, Card, Icon, LanguagePicker, LevelBars, formatClock } from "../c
 import { useElapsed, type SummaryActions } from "./shared";
 
 const TRY_SAYING = [
-  "“I am calling from the CBI. There is an arrest warrant in your name.”",
-  "“Do not tell your family. Stay on this call.”",
-  "“Move your savings to this RBI safe account now.”",
+  "“I am calling from the CBI. There is an arrest warrant in your name. Do not tell your family.”",
+  "“You are guaranteed thirty percent a month. Only ten minutes left: install our app and send fifty thousand.”",
+  "“Your account closes in half an hour. Tell me the OTP you just received.”",
 ];
 
 /** One phone, no call: speak like a scam caller and ScamBreaker listens through this phone's mic. */
