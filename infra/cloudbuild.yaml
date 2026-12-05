@@ -1,0 +1,46 @@
+# Build the backend image, push it to Artifact Registry, deploy it to Cloud Run.
+#   gcloud builds submit --config infra/cloudbuild.yaml --project hackathon-prototype-516715 .
+#
+# max-instances=1: live call rooms and calls are held in memory, so both devices must reach the same
+# instance. One instance handles the demo; scaling out needs a shared room store first.
+# No secrets: the service uses its own service account (ADC); everything below is plain configuration.
+substitutions:
+  _REGION: asia-south1
+  _REPO: scambreaker
+  _SERVICE: scambreaker
+  _LIVE_LOCATION: us-central1
+  _LIVE_MODEL: gemini-3.8-live
+  _RETENTION_DAYS: "7"
+
+steps:
+  - id: build
+    name: gcr.io/cloud-builders/docker
+    args: ["build", "-t", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID", "."]
+
+  - id: push
+    name: gcr.io/cloud-builders/docker
+    args: ["push", "${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID"]
+
+  - id: deploy
+    name: gcr.io/google.com/cloudsdktool/cloud-sdk:slim
+    entrypoint: gcloud
+    args:
+      - run
+      - deploy
+      - ${_SERVICE}
+      - --image=${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID
+      - --region=${_REGION}
+      - --service-account=scambreaker-run@$PROJECT_ID.iam.gserviceaccount.com
+      - --allow-unauthenticated
+      - --timeout=3600
+      - --min-instances=0
+      - --max-instances=1
+      - --cpu=1
+      - --memory=1Gi
+      - --set-env-vars=^@^GOOGLE_GENAI_USE_VERTEXAI=TRUE@GOOGLE_CLOUD_PROJECT=$PROJECT_ID@GOOGLE_CLOUD_LOCATION=${_LIVE_LOCATION}@GEMINI_LIVE_MODEL=${_LIVE_MODEL}@GUARDIAN_BACKEND=scripted@REPOSITORY=firestore@AUTH_REQUIRED=true@RETENTION_DAYS=${_RETENTION_DAYS}
+
+images:
+  - ${_REGION}-docker.pkg.dev/$PROJECT_ID/${_REPO}/${_SERVICE}:$BUILD_ID
+
+options:
+  logging: CLOUD_LOGGING_ONLY

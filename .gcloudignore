@@ -1,0 +1,16 @@
+# What `gcloud builds submit` uploads. Without this file gcloud falls back to .gitignore, which would drop
+# tests/fixtures (the synthetic call audio the image should carry). Secrets and local tooling stay out.
+.git
+.gitignore
+.gcloudignore
+.venv/
+.env
+web/
+docs/
+scambreaker-starter/
+**/__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pdf
+firebase-debug.log
+firestore-debug.log

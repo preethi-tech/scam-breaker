@@ -1,0 +1,14 @@
+.git
+.venv
+.env
+**/__pycache__
+.pytest_cache
+.ruff_cache
+web
+docs
+scripts
+infra
+scambreaker-starter
+*.md
+*.pdf
+tests/*.py
