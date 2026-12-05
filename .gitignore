@@ -11,3 +11,4 @@ tests/fixtures/
 web/dist/
 firebase-debug.log
 firestore-debug.log
+.firebase/
