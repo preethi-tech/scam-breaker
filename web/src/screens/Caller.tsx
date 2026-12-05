@@ -38,7 +38,16 @@ export function Caller({ initialCode }: { initialCode: string }) {
     const micReady = streamer.start((pcm) => {
       if (ws.readyState === WebSocket.OPEN) ws.send(pcm);
     });
-    micReady.catch((e: unknown) => {
+    // The "AI protection is on" notice must not play while the phone is still asking for the microphone, so the
+    // server holds it until this device has both a working mic and a working speaker.
+    const announceReady = async () => {
+      await micReady;
+      await player.current?.resume();
+      const tell = () => ws.send(JSON.stringify({ type: "ready" }));
+      if (ws.readyState === WebSocket.OPEN) tell();
+      else ws.addEventListener("open", tell, { once: true });
+    };
+    announceReady().catch((e: unknown) => {
       setError(`microphone unavailable: ${e instanceof Error ? e.message : String(e)}`);
       stop();
       setStatus("idle");

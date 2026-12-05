@@ -6,8 +6,8 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from server.bridge import CALLER_AUDIO, USER_AUDIO, WHISPER
-from server.live_call import LiveCallerLeg, caller_view, start_live_call, watch_live_call
+from server.bridge import CALLER_AUDIO, NOTICE, USER_AUDIO, WHISPER
+from server.live_call import LiveCallerLeg, caller_view, notice_when_ready, start_live_call, watch_live_call
 from server.main import create_app
 from server.mock_call_streamer import FRAME_TAGS, UiChannel, finish_call
 from server.repository import InMemoryRepository
@@ -74,6 +74,31 @@ async def test_whisper_reaches_the_user_only_and_the_caller_just_hears_a_hold(tm
     assert drain(leg.queue) == [{"type": "ended"}]
 
 
+NOTICE_PCM = b"\x33\x03" * 800
+
+
+async def test_notice_waits_for_the_caller_device_to_be_ready(tmp_path):
+    (tmp_path / "notice_en.pcm").write_bytes(NOTICE_PCM)
+    call, channel, leg, _ = await live(tmp_path)
+    drain(channel.queue), drain(leg.queue)
+    ready = asyncio.Event()
+    task = asyncio.create_task(notice_when_ready(call, ready, timeout=5))
+    await asyncio.sleep(0.05)
+    assert drain(leg.queue) == [], "nothing plays while the phone is still asking for the microphone"
+    ready.set()
+    await task
+    assert frames(drain(leg.queue), NOTICE) == [NOTICE_PCM], "the caller hears the notice once ready"
+    assert frames(drain(channel.queue), NOTICE) == [NOTICE_PCM], "and so does the protected user"
+
+
+async def test_notice_still_plays_if_the_page_never_reports_ready(tmp_path):
+    (tmp_path / "notice_en.pcm").write_bytes(NOTICE_PCM)
+    call, channel, leg, _ = await live(tmp_path)
+    drain(channel.queue), drain(leg.queue)
+    await notice_when_ready(call, asyncio.Event(), timeout=0.05)
+    assert frames(drain(leg.queue), NOTICE) == [NOTICE_PCM]
+
+
 def test_caller_view_hides_everything_but_hold_resume_and_end():
     hidden = [
         {"type": "risk", "score": 55, "level": "medium", "cues": ["ARREST_THREAT"], "cooldown": False},
@@ -110,6 +135,19 @@ def next_bytes(ws) -> bytes:
         message = ws.receive()
         if message.get("bytes") is not None:
             return message["bytes"]
+
+
+def test_the_ready_message_releases_the_notice_over_the_socket(tmp_path):
+    (tmp_path / "notice_en.pcm").write_bytes(NOTICE_PCM)
+    app = create_app(InMemoryRepository(), fixtures_dir=tmp_path, auth_required=False)
+    with TestClient(app) as client, client.websocket_connect("/ws/ui/s6?live=1&backend=scripted") as user:
+        code = next_json(user)["code"]
+        with client.websocket_connect(f"/ws/live-caller/{code}") as caller:
+            next_json(caller)
+            caller.send_json({"type": "ready"})
+            assert next_bytes(caller) == bytes([FRAME_TAGS[NOTICE]]) + NOTICE_PCM
+            assert next_bytes(user) == bytes([FRAME_TAGS[NOTICE]]) + NOTICE_PCM
+            caller.send_json({"type": "hangup"})
 
 
 def test_two_devices_talk_through_a_room(client):

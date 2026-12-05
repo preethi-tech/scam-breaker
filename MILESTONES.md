@@ -371,6 +371,27 @@ Stands in for the deck's telephony bridge: two browsers instead of a phone numbe
 
 Not yet done: a real two-browser run with human voices.
 
+### Latency pass (5 Dec, after the first phone test)
+First phone test (OnePlus 13R as the caller) reported two problems: the "AI protection is on" notice was silent on the caller's phone, and the live call felt slow.
+
+**Notice.** The server sent it the moment the caller's page connected, while the phone was still showing the microphone permission prompt, so it was lost. The caller's page now sends `{type: ready}` after its mic and speaker both work, and the server plays the notice then (8 s fallback for old pages). Not yet confirmed on the phone.
+
+**Where the time went** (`/ws` timing now shown after each call and in the developer log; `server/metrics.py: latency`). Measured with the TTS recordings as the two mics, real Gemini, digital-arrest English call, three runs each:
+
+| | Before (us-central1) | After (asia-south1) |
+|---|---|---|
+| Voice starts → first scam sign reported | 5.1 s | 4.4 s |
+| Voice starts → decision to warn aloud | 20.8 s | 19.3 to 19.8 s |
+| Decision → whisper reaches the user | 0.7 s typically, but 6.4 s in 2 of 5 runs | 0 s |
+| Decision → Gemini's own voice | n/a | 0.45 to 0.5 s |
+
+The script itself reaches the decisive "keep this secret" sentence at 17.8 s, so after the last decisive sentence ends the user now hears the warning in about 1.5 s (was about 3 s). Hindi run: 3.3 s and 9.0 s to the first cue in two runs, so Hindi detection time varies more.
+
+**Changes:** (1) Gemini runs in `asia-south1`, where `gemini-3.8-live` is available: a session opens in 0.2 s (1.8 s in us-central1) and returns first audio in 0.35 s (0.63 s). (2) The recorded warning plays the instant the rules say speak (`Bridge.whisper_clip`); Gemini then adds one short calm sentence (`FOLLOW_UP <language>`), or speaks the whole warning if no recording exists. The clip does not start the model's turn, so a stale end-of-turn cannot close the gate before the follow-up. (3) A caller sentence ends after 400 ms of silence at high sensitivity. (4) Playback drops live voice that falls over 0.4 s behind instead of queueing it; the warning and notice are never dropped. Mic chunks are 50 ms, down from 100 ms. (5) Per-call timing.
+
+**Known:** the recorded warning is 9 s (English), 10 s (Hindi) and 13 s (Tamil), plus about 4 s of Gemini follow-up. `test_gemini_logs_cues_from_scam_line` is slightly flaky against real Gemini: one failure in about nine runs (cause not captured), and it now reports 3 cue categories instead of 5 in about one run in five because escalation can pre-empt the last reports; the test now asserts at least 3 categories and that the call escalated.
+
+
 ---
 
 ## M7: Infra and deploy files

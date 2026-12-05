@@ -129,6 +129,7 @@ class SessionTools:
             return False
         self.intervened = True
         self.outcome = "intervened"
+        metrics.mark(self.session_id, "speak")
         self.bridge.start_intervention()
         log.info("intervention session=%s language=%s", self.session_id, language)
         await self.ui({"type": "intervention", "state": "started", "language": language})
@@ -172,7 +173,12 @@ class SessionTools:
         self.bridge.end_intervention()
         await self.repo.end_session(self.session_id, self.max_score, self.outcome)
         log.info("ended session=%s outcome=%s", self.session_id, self.outcome)
-        await self.ui({"type": "ended", "outcome": self.outcome, "max_risk_score": self.max_score})
+        await self.ui({
+            "type": "ended",
+            "outcome": self.outcome,
+            "max_risk_score": self.max_score,
+            "latency": metrics.latency(self.session_id),
+        })
 
     def _cue_types_in_order(self) -> list[str]:
         return list(dict.fromkeys(c.cue_type for c in self.engine.cues))

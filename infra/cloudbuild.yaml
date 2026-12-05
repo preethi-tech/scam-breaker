@@ -8,7 +8,7 @@ substitutions:
   _REGION: asia-south1
   _REPO: scambreaker
   _SERVICE: scambreaker
-  _LIVE_LOCATION: us-central1
+  _LIVE_LOCATION: asia-south1
   _LIVE_MODEL: gemini-3.8-live
   _RETENTION_DAYS: "7"
 

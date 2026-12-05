@@ -25,6 +25,7 @@ from server.repository import Repository
 
 LIVE_MAX_SECONDS = 600.0  # cost guard: Gemini Live bills by the minute, so a forgotten call ends itself
 TICK_SECONDS = 1.0
+READY_TIMEOUT = 8.0
 
 
 class LiveCallerLeg:
@@ -77,8 +78,18 @@ async def start_live_call(
 
     channel.listeners.append(mirror)
     await announce(call, "mic")
-    await play_notice(call)
     return call
+
+
+async def notice_when_ready(call: ActiveCall, ready: asyncio.Event, timeout: float = READY_TIMEOUT) -> None:
+    """Play 'AI protection is on' to both sides once the caller's device can play sound.
+
+    A phone that is still showing the microphone permission prompt plays nothing, so the notice used to be lost.
+    The timeout covers a page that never reports ready.
+    """
+    with contextlib.suppress(TimeoutError):
+        await asyncio.wait_for(ready.wait(), timeout)
+    await play_notice(call)
 
 
 async def watch_live_call(call: ActiveCall, max_seconds: float = LIVE_MAX_SECONDS) -> str:

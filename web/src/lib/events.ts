@@ -1,6 +1,14 @@
 // Events the backend pushes on /ws/ui/{session_id}. Keep in step with server/tools.py and mock_call_streamer.py.
 export type RiskLevel = "low" | "medium" | "high";
 
+/** Milliseconds, from the first moment the caller's voice was heard. Only stages that happened are present. */
+export interface Latency {
+  first_cue_ms?: number; // voice starts -> first scam cue reported
+  speak_ms?: number; // voice starts -> the rules decide to speak
+  whisper_ms?: number; // decision -> first whispered sound reaches the user
+  voice_ms?: number; // decision -> Gemini's own voice, after the recorded warning
+}
+
 export type UiEvent =
   | { type: "room"; code: string }
   | { type: "started"; session_id: string; scenario_id: string; backend: string; language: string; turns: number; input: "audio" | "text" | "mic" }
@@ -11,7 +19,7 @@ export type UiEvent =
   | { type: "warning"; score: number }
   | { type: "intervention"; state: string; language: string }
   | { type: "alert"; alert_id: string; summary: string; cue_types: string[]; contacts: { name: string; phone: string }[] }
-  | { type: "ended"; outcome: string; max_risk_score: number }
+  | { type: "ended"; outcome: string; max_risk_score: number; latency?: Latency }
   | { type: "closed"; mock_caller_received: Record<string, number> }
   | { type: "error"; message: string };
 

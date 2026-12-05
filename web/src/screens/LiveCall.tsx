@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type ScenarioInfo } from "../lib/api";
 import type { CallState } from "../lib/callState";
+import type { Latency } from "../lib/events";
 import type { Backend, LiveLanguage } from "../lib/useCall";
 import { BigButton, Banner } from "../components/Banner";
 import { CueBadges } from "../components/CueBadges";
@@ -18,6 +19,13 @@ const LANGUAGES: [LiveLanguage, string][] = [
   ["en", "English"],
   ["hi", "Hindi"],
   ["ta", "Tamil"],
+];
+
+const TIMING_LABELS: [keyof Latency, string][] = [
+  ["first_cue_ms", "Caller starts speaking → first scam sign reported"],
+  ["speak_ms", "Caller starts speaking → decision to warn aloud"],
+  ["whisper_ms", "Decision → whisper reaches you"],
+  ["voice_ms", "Decision → Gemini's own voice"],
 ];
 
 const INPUT_LABELS = {
@@ -153,6 +161,16 @@ export function LiveCall({ state, start, startLive, send, reset }: Props) {
             <Banner tone="slate" title={`Call over: ${state.outcome ?? "ended"} (highest risk ${state.maxScore})`}>
               Open the Family alert and Report tabs to see what was sent.
             </Banner>
+          )}
+          {state.latency && Object.keys(state.latency).length > 0 && (
+            <dl className="grid grid-cols-2 gap-x-4 text-sm text-slate-700" aria-label="Timing">
+              {TIMING_LABELS.filter(([key]) => state.latency?.[key] !== undefined).map(([key, label]) => (
+                <div key={key} className="contents">
+                  <dt>{label}</dt>
+                  <dd className="font-mono">{((state.latency?.[key] ?? 0) / 1000).toFixed(1)} s</dd>
+                </div>
+              ))}
+            </dl>
           )}
         </section>
       )}

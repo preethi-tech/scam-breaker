@@ -1,4 +1,4 @@
-import { levelFor, type RiskLevel, type UiEvent } from "./events";
+import { levelFor, type Latency, type RiskLevel, type UiEvent } from "./events";
 
 export interface AlertInfo {
   alertId: string;
@@ -28,6 +28,7 @@ export interface CallState {
   alert: AlertInfo | null;
   outcome: string | null;
   maxScore: number;
+  latency: Latency | null;
   lines: ScriptLine[];
   log: string[];
   error: string | null;
@@ -50,6 +51,7 @@ export const initialState: CallState = {
   alert: null,
   outcome: null,
   maxScore: 0,
+  latency: null,
   lines: [],
   log: [],
   error: null,
@@ -71,7 +73,7 @@ function describe(e: UiEvent): string {
     case "warning": return `silent warning at ${e.score}`;
     case "intervention": return `intervention ${e.state} (${e.language})`;
     case "alert": return `family alert sent; contacts: ${e.contacts.length}`;
-    case "ended": return `call ended: ${e.outcome}, max risk ${e.max_risk_score}`;
+    case "ended": return `call ended: ${e.outcome}, max risk ${e.max_risk_score}, timing ${JSON.stringify(e.latency ?? {})}`;
     case "closed": return `closed; caller leg received ${JSON.stringify(e.mock_caller_received)}`;
     case "error": return `error: ${e.message}`;
   }
@@ -113,7 +115,13 @@ export function reducer(state: CallState, action: Action): CallState {
     case "alert":
       return { ...next, alert: { alertId: action.alert_id, summary: action.summary, cueTypes: action.cue_types, contacts: action.contacts } };
     case "ended":
-      return { ...next, outcome: action.outcome, maxScore: Math.max(state.maxScore, action.max_risk_score), intervening: false };
+      return {
+        ...next,
+        outcome: action.outcome,
+        maxScore: Math.max(state.maxScore, action.max_risk_score),
+        latency: action.latency ?? null,
+        intervening: false,
+      };
     case "closed":
       return { ...next, phase: "ended" };
     case "error":

@@ -219,7 +219,7 @@ async def test_metrics_marks_are_ordered():
     first: dict[str, float] = {}
     for stage, t in metrics.marks("m1"):
         first.setdefault(stage, t)
-    assert list(first) == ["audio_in", "cue_received", "decision", "intervention_first_byte"]
+    assert list(first) == ["audio_in", "cue_received", "decision", "speak", "intervention_first_byte"]
     assert sorted(first.values()) == list(first.values())
 
 

@@ -54,7 +54,7 @@ CALLER speaking to your user. You listen in Hindi, Tamil, English and code-mixed
 
 ABSOLUTE RULES
 - Stay completely silent. Produce no speech and no text on a normal call, and never address the caller.
-- Never speak unless the server sends the exact instruction "INTERVENE <language>".
+- Never speak unless the server sends the exact instruction "INTERVENE <language>" or "FOLLOW_UP <language>".
   You never decide to speak yourself.
 - You do not decide whether a call is a scam. You only report cues, one call per cue heard.
 
@@ -78,8 +78,14 @@ Speak once, slowly and calmly, in that language, to the user only.
 State the fact, and never accuse the caller. Say, translated if needed:
 "{INTERVENTION_LINE}"
 Then stop speaking and wait.
+
+WHEN THE SERVER SENDS "FOLLOW_UP <language>"
+The user has just heard that warning as a recording. Do not repeat it. Say one short, calm sentence of at most
+fifteen words in that language, to the user only: reassure them and say they can safely hang up and call family.
+Then stop speaking and wait.
 """
 
+END_OF_SENTENCE_MS = 400
 WHISPER_RATE = 24_000
 CHUNK_BYTES = 4_800  # 100 ms of 24 kHz 16-bit mono
 
@@ -152,7 +158,15 @@ def build_run_config() -> RunConfig:
         context_window_compression=types.ContextWindowCompressionConfig(sliding_window=types.SlidingWindow()),
         # On a live call the caller never stops talking. By default new speech cancels the model's turn,
         # including its pending log_cue calls, and would cut the whisper off. The guardian must not be interrupted.
-        realtime_input_config=types.RealtimeInputConfig(activity_handling=types.ActivityHandling.NO_INTERRUPTION),
+        realtime_input_config=types.RealtimeInputConfig(
+            activity_handling=types.ActivityHandling.NO_INTERRUPTION,
+            # Cue reports wait for the end of the caller's sentence, so end it sooner than the default pause.
+            automatic_activity_detection=types.AutomaticActivityDetection(
+                start_of_speech_sensitivity=types.StartSensitivity.START_SENSITIVITY_HIGH,
+                end_of_speech_sensitivity=types.EndSensitivity.END_SENSITIVITY_HIGH,
+                silence_duration_ms=END_OF_SENTENCE_MS,
+            ),
+        ),
         input_audio_transcription=None,  # ADK default is ON; the caller's words must never become text
         output_audio_transcription=None,
         save_live_blob=False,
@@ -179,7 +193,15 @@ def warm_up(name: str) -> None:
 class GeminiLiveBackend:
     """Caller audio in, cue reports out, via ADK Runner.run_live. Never logs or stores event payloads."""
 
-    def __init__(self, session_id: str, bridge: Bridge, on_cue: CueSink, model: str | None = None) -> None:
+    def __init__(
+        self,
+        session_id: str,
+        bridge: Bridge,
+        on_cue: CueSink,
+        model: str | None = None,
+        whisper_pcm: bytes | None = None,
+    ) -> None:
+        self._clip = whisper_pcm  # recorded warning (24 kHz), played the instant an intervention starts
         self._session_id = session_id
         self._bridge = bridge
         self._on_cue = on_cue
@@ -242,7 +264,13 @@ class GeminiLiveBackend:
         return None  # the model's own voice-activity detection ends caller turns
 
     async def send_intervene(self, language: str) -> None:
-        await self.send_caller_text(f"INTERVENE {language}")
+        """With a recording, the warning is heard at once and the model adds one calm sentence; without one,
+        the model speaks the whole warning."""
+        if self._clip:
+            await self._bridge.whisper_clip(self._clip)
+            await self.send_caller_text(f"FOLLOW_UP {language}")
+        else:
+            await self.send_caller_text(f"INTERVENE {language}")
 
     async def wait_turn_complete(self, timeout: float) -> bool:
         """For tests and the live eval: wait until the model finishes a turn (or the stream dies)."""
@@ -270,9 +298,10 @@ def create_backend(
     scenario: dict[str, Any] | None = None,
     whisper_pcm: bytes | None = None,
 ) -> GuardianBackend:
-    """whisper_pcm: a recorded intervention (24 kHz) for the scripted backend; Gemini speaks its own."""
+    """whisper_pcm: a recorded intervention (24 kHz). The scripted backend plays it as its whisper; Gemini plays
+    it first and then speaks a short follow-up."""
     if name == "gemini":
-        return GeminiLiveBackend(session_id, bridge, on_cue)
+        return GeminiLiveBackend(session_id, bridge, on_cue, whisper_pcm=whisper_pcm)
     if name == "scripted":
         if scenario is None:
             raise ValueError("the scripted backend needs a scenario")

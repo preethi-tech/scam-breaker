@@ -6,12 +6,23 @@ const RATES: Record<number, number> = {
   [FRAME_WHISPER]: 24000,
   [FRAME_USER]: 16000,
 };
+// Voice between the two people must stay close to real time. When the network delivers a burst and playback
+// falls further behind than this, the late frame is dropped (a brief gap) instead of delaying everything after
+// it. The warning and the notice are never dropped.
+const LIVE_VOICE = new Set([FRAME_CALLER, FRAME_USER]);
+const MAX_BEHIND_SECONDS = 0.4;
 
 /** Plays PCM frames from the server back to back. Must be created from a click (browser autoplay rules). */
 export class FramePlayer {
-  private ctx = new AudioContext();
+  private ctx = new AudioContext({ latencyHint: "interactive" });
   private nextTime = 0;
   bytes = { caller: 0, whisper: 0 };
+  dropped = 0;
+
+  /** Resolves once the browser lets this player make sound. */
+  async resume(): Promise<void> {
+    await this.ctx.resume();
+  }
 
   play(frame: ArrayBuffer): void {
     const view = new DataView(frame);
@@ -20,6 +31,10 @@ export class FramePlayer {
     if (!rate) return;
     const samples = (frame.byteLength - 1) >> 1;
     if (samples === 0) return;
+    if (LIVE_VOICE.has(tag) && this.nextTime - this.ctx.currentTime > MAX_BEHIND_SECONDS) {
+      this.dropped++;
+      return;
+    }
     const buffer = this.ctx.createBuffer(1, samples, rate);
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < samples; i++) channel[i] = view.getInt16(1 + i * 2, true) / 32768;

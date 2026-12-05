@@ -1,5 +1,5 @@
 export const MIC_RATE = 16000;
-const CHUNK_SAMPLES = MIC_RATE / 10; // 100 ms, the size the backend expects
+const CHUNK_SAMPLES = MIC_RATE / 20; // 50 ms: smaller chunks cut the delay before audio leaves the phone
 
 // Runs on the audio thread: float samples in, 16-bit little-endian PCM chunks out.
 const WORKLET = `

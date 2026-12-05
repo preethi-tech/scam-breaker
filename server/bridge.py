@@ -7,9 +7,19 @@ Rules enforced here, by construction:
 - During an intervention the call is on hold: caller audio is muted toward the user (and the user's
   toward the caller) until the user stops the intervention or hangs up.
 """
+from array import array
 from typing import Protocol
 
 from server import metrics
+
+VOICE_LEVEL = 400  # mean absolute sample (of 32768) above which a chunk counts as speech, for timing only
+
+
+def is_voiced(pcm: bytes) -> bool:
+    samples = array("h")
+    samples.frombytes(pcm[: len(pcm) // 2 * 2])
+    return bool(samples) and sum(map(abs, samples)) / len(samples) > VOICE_LEVEL
+
 
 CALLER_AUDIO = "caller_audio"  # 16 kHz caller speech, played to the user
 USER_AUDIO = "user_audio"  # 16 kHz user speech, played to the caller
@@ -48,13 +58,20 @@ class Bridge:
         self.on_hold = False
         self.guardian: CallerAudioSink | None = None
         self._whisper_started = False
+        self._audio_seen = False
+        self._voice_heard = False
 
     async def play_notice(self, pcm: bytes) -> None:
         await self._caller.write(NOTICE, pcm)
         await self._user.write(NOTICE, pcm)
 
     async def caller_audio(self, pcm: bytes) -> None:
-        metrics.mark(self.session_id, "audio_in")
+        if not self._audio_seen:
+            self._audio_seen = True
+            metrics.mark(self.session_id, "audio_in")
+        if not self._voice_heard and is_voiced(pcm):
+            self._voice_heard = True
+            metrics.mark(self.session_id, "first_voice")
         if self.guardian is not None:
             await self.guardian.send_caller_audio(pcm)
         if not self.on_hold:
@@ -68,6 +85,17 @@ class Bridge:
         self.gate.open()
         self.on_hold = True
         self._whisper_started = False
+
+    async def whisper_clip(self, pcm: bytes) -> None:
+        """A recorded warning for the user, sent the moment the intervention starts, before the model speaks.
+
+        It is not the model's whisper: it does not start the model's turn, so a late turn_complete from an
+        earlier model turn still cannot close the gate before the model's own words are heard.
+        """
+        if not self.gate.is_open:
+            return
+        metrics.mark(self.session_id, "whisper_clip")
+        await self._user.write(WHISPER, pcm)
 
     async def model_audio(self, pcm: bytes) -> None:
         if not self.gate.is_open:

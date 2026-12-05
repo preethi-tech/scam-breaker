@@ -91,7 +91,7 @@ export function useCall() {
         backend: "gemini",
       });
       mic.current = streamer;
-      micReady.catch((error: unknown) => {
+      micReady.then(() => player.current?.resume()).catch((error: unknown) => {
         socket.close();
         dispatch({ type: "error", message: `microphone unavailable: ${error instanceof Error ? error.message : String(error)}` });
       });

@@ -6,8 +6,9 @@ WebSockets (sign-in token as ?token=..., because browsers cannot set headers on 
                                     live room (event {type: room, code}) and receives the user's mic as PCM.
   /ws/mock-call/{scenario_id}       starts a mock call and runs it to the end; query: session_id, backend,
                                     pace, show_script, realtime
-  /ws/live-caller/{code}            the caller's device in a live two-device call: sends mic PCM and
-                                    {type: hangup}; receives the user's voice, the notice and hold/resume/end
+  /ws/live-caller/{code}            the caller's device in a live two-device call: sends mic PCM, {type: ready}
+                                    (its speaker works, so the notice may play) and {type: hangup}; receives the
+                                    user's voice, the notice and hold/resume/end
 REST (Authorization: Bearer <Firebase ID token>)
   /healthz /api/scenarios /api/me/summary /api/me/profile /api/me/data /api/trusted-contacts /api/alerts/{id}
   /api/report/{session_id} /mock-bank/alerts
@@ -32,7 +33,7 @@ from pydantic import BaseModel
 from server import logging_filter, mock_bank_api
 from server.config import settings
 from server.guardian_agent import INTERVENTION_LANGUAGE, warm_up
-from server.live_call import LiveCallerLeg, start_live_call, watch_live_call
+from server.live_call import LiveCallerLeg, notice_when_ready, start_live_call, watch_live_call
 from server.mock_call_streamer import FIXTURES_DIR, ActiveCall, UiChannel, finish_call, run_scenario, start_call
 from server.repository import Repository, create_repository
 from server.scenarios import SCENARIOS, scenario_summary
@@ -308,15 +309,20 @@ def create_app(
                 else:
                     await ws.send_json(item)
 
+        ready = asyncio.Event()
+
         async def listen() -> None:
             while (message := await ws.receive())["type"] != "websocket.disconnect":
                 pcm, kind = client_message(message)
                 if pcm is not None:
                     await call.bridge.caller_audio(pcm)  # to the guardian, and to the user unless on hold
+                elif kind == "ready":
+                    ready.set()
                 elif kind == "hangup":
                     return
 
         sender = asyncio.create_task(pump())
+        notice = asyncio.create_task(notice_when_ready(call, ready))
         enders = [asyncio.create_task(listen()), asyncio.create_task(watch_live_call(call))]
         try:
             done, _ = await asyncio.wait([sender, *enders], return_when=asyncio.FIRST_COMPLETED)
@@ -326,11 +332,11 @@ def create_app(
         finally:
             await finish_call(call)
             leg.close()  # after finish_call, so the caller's screen still gets "ended"
-            for task in enders:
+            for task in [notice, *enders]:
                 task.cancel()
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(sender, 2.0)
-            await asyncio.gather(*enders, return_exceptions=True)
+            await asyncio.gather(notice, *enders, return_exceptions=True)
             with contextlib.suppress(Exception):
                 await ws.close()
 

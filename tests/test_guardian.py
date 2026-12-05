@@ -46,6 +46,56 @@ def test_caller_speech_does_not_interrupt_the_guardian():
     assert cfg.realtime_input_config.activity_handling == types.ActivityHandling.NO_INTERRUPTION
 
 
+def test_sentences_end_after_a_short_pause():
+    detection = build_run_config().realtime_input_config.automatic_activity_detection
+    assert detection.silence_duration_ms == 400
+    assert detection.end_of_speech_sensitivity == types.EndSensitivity.END_SENSITIVITY_HIGH
+
+
+def test_prompt_has_a_follow_up_instruction_that_does_not_repeat_the_recording():
+    assert "FOLLOW_UP <language>" in SYSTEM_PROMPT and "Do not repeat it" in SYSTEM_PROMPT
+
+
+async def _gemini_backend(clip: bytes | None):
+    user = FakeLeg()
+    bridge = Bridge("g1", FakeLeg(), user)
+
+    async def on_cue(cue: str, confidence: float) -> str:
+        return "none"
+
+    backend = GeminiLiveBackend("g1", bridge, on_cue, whisper_pcm=clip)
+    sent: list[str] = []
+
+    async def capture(text: str) -> None:
+        sent.append(text)
+
+    backend.send_caller_text = capture  # type: ignore[method-assign]
+    return backend, bridge, user, sent
+
+
+async def test_gemini_plays_the_recorded_warning_at_once_then_asks_for_a_short_follow_up():
+    clip = b"D" * 2400
+    backend, bridge, user, sent = await _gemini_backend(clip)
+    bridge.start_intervention()
+    await backend.send_intervene("hi")
+    assert user.writes == [(WHISPER, clip)] and sent == ["FOLLOW_UP hi"]
+    bridge.model_turn_complete()  # a stale end-of-turn from an earlier model turn arrives
+    assert bridge.gate.is_open, "so the model's follow-up is still allowed through"
+
+
+async def test_gemini_speaks_the_whole_warning_when_no_recording_exists():
+    backend, bridge, user, sent = await _gemini_backend(None)
+    bridge.start_intervention()
+    await backend.send_intervene("en")
+    assert user.writes == [] and sent == ["INTERVENE en"]
+
+
+async def test_the_recorded_warning_never_plays_without_an_intervention():
+    backend, bridge, user, _ = await _gemini_backend(b"D" * 2400)
+    await backend.send_intervene("en")  # gate closed
+    assert user.writes == []
+
+
 def test_run_config_whisper_mode_and_long_call_support():
     cfg = build_run_config()
     assert cfg.response_modalities == ["AUDIO"]
@@ -134,7 +184,9 @@ async def test_gemini_logs_cues_from_scam_line():
     assert backend.failed is None, backend.failed
     logged = {c.cue_type for c in call.tools.engine.cues}
     print("cues:", sorted(logged), "score:", call.tools.engine.score)
-    assert len(logged) >= 4, f"expected most cue categories, got {sorted(logged)}"
+    # The engine escalates at the third category, and the intervention can pre-empt the last two reports.
+    assert len(logged) >= 3, f"expected at least three cue categories, got {sorted(logged)}"
+    assert call.tools.intervened, "a scam line with this many cues must escalate"
     heard = call.user_leg.bytes_of(WHISPER) > 0
     assert heard == call.tools.intervened, "the user hears the model only if the engine escalated"
     assert call.caller_leg.bytes_of(WHISPER) == 0

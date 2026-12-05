@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
+from server import metrics
 from server.bridge import CALLER_AUDIO, NOTICE, USER_AUDIO, WHISPER, Bridge, Leg
 from server.guardian_agent import INTERVENTION_LANGUAGE, GeminiLiveBackend, GuardianBackend, create_backend
 from server.mock_bank_api import send_alert
@@ -224,6 +225,7 @@ async def finish_call(call: ActiveCall) -> None:
         return
     call.finished = True
     await call.tools.hangup()
+    metrics.clear(call.session_id)
     with contextlib.suppress(Exception):
         await call.guardian.close()
     await call.channel.event({"type": "closed", "mock_caller_received": call.caller_leg.received})
