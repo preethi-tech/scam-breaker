@@ -1,7 +1,7 @@
 """Runs the labelled mock calls through the real pipeline and reports how well ScamBreaker did.
 
 Usage:
-  python scripts/run_live_eval.py                         # all 20 scenarios, Gemini Live (needs cloud)
+  python scripts/run_live_eval.py                         # every scenario, Gemini Live (needs cloud)
   python scripts/run_live_eval.py --backend scripted      # offline sanity check of the scoring
   python scripts/run_live_eval.py --scenario scam_digital_arrest_cbi --out eval.json
 
@@ -10,16 +10,17 @@ Reports, per scenario and in total:
   intervention rate     scam calls that got the spoken intervention
   warning false alarms  genuine calls that got the on-screen warning only
   spoken false alarms   genuine calls where the guardian spoke to the user
-  scam cue recall       labelled cue categories the model reported on scam calls; extra ones are listed too
-  genuine noise         cue categories reported at or above the minimum confidence on genuine calls, whose
-                        labels are all below it (the prompt asks for a low confidence on normal calls)
-  cue lag               end of the labelled sentence to the model's report of that cue
-  speak lag             end of the sentence that makes the labels call for speech, to the intervention
-  round trips           log_cue tool calls, repeats of an already reported category, and model audio
-                        the gate dropped (speech nobody asked for: wasted output and a sign of extra turns)
+  scam type accuracy    scam calls whose assessed kind of scam matches the label
+  final verdict         the model's last verdict on each call (NORMAL, UNCLEAR, LIKELY_SCAM, SCAM)
+  scam evidence recall  labelled tactics the model gave as evidence on scam calls; extra ones are listed too
+  genuine noise         tactics kept as evidence on genuine calls (only kept when the verdict is not NORMAL)
+  cue lag               end of the labelled sentence to the first assessment that gives that tactic as evidence
+  speak lag             end of the sentence after which the labels call for speech, to the intervention
+  round trips           assess_call tool calls, and model audio the gate dropped (speech nobody asked for:
+                        wasted output and a sign of extra turns)
   cost                  model tokens, caller audio minutes, and a price if EVAL_USD_PER_AUDIO_MINUTE is set
 
-Zero storage: the output has scenario ids, cue types and numbers only. No transcript, audio or model text is kept.
+Zero storage: the output has scenario ids, enum values and numbers only. No transcript, audio or model text is kept.
 Audio fixtures (tests/fixtures) give realistic timing; a scenario without them runs as text and is labelled so.
 """
 
@@ -40,6 +41,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from server import logging_filter, metrics  # noqa: E402
 from server.bridge import is_voiced  # noqa: E402
 from server.config import settings  # noqa: E402
+from server.guardian_agent import scripted_assessment  # noqa: E402
 from server.mock_call_streamer import (  # noqa: E402
     FIXTURES_DIR,
     ActiveCall,
@@ -50,7 +52,7 @@ from server.mock_call_streamer import (  # noqa: E402
     start_call,
 )
 from server.repository import InMemoryRepository  # noqa: E402
-from server.risk_engine import SPEAK, RiskEngine  # noqa: E402
+from server.risk_engine import SPEAK, Assessment, RiskEngine  # noqa: E402
 from server.scenarios import SCENARIOS  # noqa: E402
 
 BYTES_PER_SECOND = 16_000 * 2  # 16 kHz, 16-bit mono caller audio
@@ -65,12 +67,14 @@ class CallResult:
     warned: bool
     intervened: bool
     max_score: int
+    final_verdict: str | None  # the model's last verdict on the call
+    assessed_scenario: str | None  # the last specific kind of scam assessed, if any
+    scenario_label: str
     failed: str | None  # the model stream died (exception class): its misses are not detection misses
-    expected: list[str]  # cue categories the labels mark at or above the minimum confidence
-    missed: list[str]  # expected but never reported at or above the minimum confidence
-    extra: list[str]  # reported at or above the minimum confidence but not in the labels
-    tool_calls: int  # every log_cue call, low confidence and repeats included
-    repeat_calls: int  # calls for a category that had already been reported
+    expected: list[str]  # tactics the labels mark at or above the minimum confidence
+    missed: list[str]  # expected but never kept as evidence
+    extra: list[str]  # kept as evidence but not in the labels
+    tool_calls: int  # every assess_call, low confidence included
     dropped_model_audio: int  # model audio chunks the gate threw away
     audio_seconds: float
     first_cue_ms: int | None  # caller's first voice to the first cue
@@ -83,30 +87,30 @@ class CallResult:
 
 
 class CallTap:
-    """Timestamps for one eval call: turn indexes, cue types and times. Never text or audio."""
+    """Timestamps for one eval call: turn indexes, assessments and times. Never text or audio."""
 
     def __init__(self) -> None:
         self.turn = -1
         self.speech_end: dict[int, float] = {}  # caller turn index -> time of its last voiced chunk
-        self.cues: list[tuple[str, float, float]] = []  # (cue type, confidence, time)
+        self.assessments: list[tuple[Assessment, float]] = []  # (assessment, time)
         self.intervened_at: float | None = None
 
     def attach(self, call: ActiveCall) -> None:
         call.channel.listeners.append(self._on_event)
         hear = call.bridge.caller_audio
-        report = call.guardian._on_cue  # type: ignore[attr-defined]
+        report = call.guardian._on_assess  # type: ignore[attr-defined]
 
         async def caller_audio(pcm: bytes) -> None:
             if is_voiced(pcm):
                 self.speech_end[self.turn] = time.monotonic()
             await hear(pcm)
 
-        async def on_cue(cue_type: str, confidence: float) -> str:
-            self.cues.append((cue_type, confidence, time.monotonic()))
-            return await report(cue_type, confidence)
+        async def on_assess(assessment: Assessment) -> str:
+            self.assessments.append((assessment, time.monotonic()))
+            return await report(assessment)
 
         call.bridge.caller_audio = caller_audio  # type: ignore[method-assign]
-        call.guardian._on_cue = on_cue  # type: ignore[attr-defined]
+        call.guardian._on_assess = on_assess  # type: ignore[attr-defined]
 
     async def _on_event(self, event: dict[str, Any]) -> None:
         if event["type"] == "script_line":
@@ -116,7 +120,7 @@ class CallTap:
 
 
 def labelled_cues(scenario: dict[str, Any]) -> list[tuple[int, str]]:
-    """(turn index, category) for every labelled cue the engine would accept."""
+    """(turn index, tactic) for every labelled cue at or above the minimum confidence."""
     return [
         (index, cue)
         for index, turn in enumerate(scenario["turns"])
@@ -126,10 +130,13 @@ def labelled_cues(scenario: dict[str, Any]) -> list[tuple[int, str]]:
 
 
 def label_speak_turn(scenario: dict[str, Any]) -> int | None:
-    """The turn whose labelled cues make the rules call for speech, if any."""
-    engine = RiskEngine("labels", clock=lambda: 0.0)
+    """The caller turn after which an assessment made from the labels calls for speech, if any."""
+    engine, heard = RiskEngine("labels", clock=lambda: 0.0), []
     for index, turn in enumerate(scenario["turns"]):
-        if any(engine.add_cue(cue, confidence) == SPEAK for cue, confidence in turn["cues"]):
+        if turn["speaker"] != "caller":
+            continue
+        heard += [c for c, conf in turn["cues"] if conf >= engine.min_confidence and c not in heard]
+        if engine.assess(scripted_assessment(heard, scenario["scenario"]))[0] == SPEAK:
             return index
     return None
 
@@ -162,10 +169,13 @@ async def run_one(scenario: dict[str, Any], backend: str, pace: float, fixtures_
 
     labels = labelled_cues(scenario)
     expected = sorted({cue for _, cue in labels})
-    accepted = [(cue, at) for cue, confidence, at in tap.cues if confidence >= settings.min_confidence]
+    # Evidence the engine kept: from assessments it acted on, with a verdict other than NORMAL.
     first_report: dict[str, float] = {}
-    for cue, at in accepted:
-        first_report.setdefault(cue, at)
+    for assessment, at in tap.assessments:
+        if assessment.confidence >= settings.min_confidence and assessment.verdict != "NORMAL":
+            for cue in assessment.evidence:
+                first_report.setdefault(cue, at)
+    acted = [a for a, _ in tap.assessments if a.confidence >= settings.min_confidence]
     first_label: dict[str, int] = {}
     for index, cue in labels:
         first_label.setdefault(cue, index)
@@ -183,12 +193,14 @@ async def run_one(scenario: dict[str, Any], backend: str, pace: float, fixtures_
         warned=call.tools.warned,
         intervened=call.tools.intervened,
         max_score=call.tools.max_score,
+        final_verdict=acted[-1].verdict if acted else None,
+        assessed_scenario=call.tools.scenario,
+        scenario_label=scenario["scenario"],
         failed=getattr(call.guardian, "failed", None),
         expected=expected,
         missed=[cue for cue in expected if cue not in first_report],
         extra=sorted(set(first_report) - set(expected)),
-        tool_calls=len(tap.cues),
-        repeat_calls=len(tap.cues) - len({cue for cue, _, _ in tap.cues}),
+        tool_calls=len(tap.assessments),
         dropped_model_audio=call.bridge.gate.dropped_chunks,
         audio_seconds=round(caller_audio_seconds(scenario, fixtures_dir), 1),
         first_cue_ms=timing.get("first_cue_ms"),
@@ -203,6 +215,14 @@ async def run_one(scenario: dict[str, Any], backend: str, pace: float, fixtures_
 
 def median(values: list[int]) -> int | None:
     return round(statistics.median(values)) if values else None
+
+
+def verdict_counts(results: list[CallResult]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for r in results:
+        key = r.final_verdict or "no_assessment"
+        counts[key] = counts.get(key, 0) + 1
+    return dict(sorted(counts.items()))
 
 
 def summarise(results: list[CallResult]) -> dict[str, Any]:
@@ -224,7 +244,10 @@ def summarise(results: list[CallResult]) -> dict[str, Any]:
         "intervention_rate": rate(sum(r.intervened for r in scams), len(scams)),
         "warning_false_alarm_rate": rate(sum(r.warned and not r.intervened for r in genuine), len(genuine)),
         "spoken_false_alarm_rate": rate(sum(r.intervened for r in genuine), len(genuine)),
-        "scam_cue_recall": rate(expected - sum(len(r.missed) for r in scams), expected),
+        "scam_type_accuracy": rate(sum(r.assessed_scenario == r.scenario_label for r in scams), len(scams)),
+        "final_verdicts_scam": verdict_counts(scams),
+        "final_verdicts_genuine": verdict_counts(genuine),
+        "scam_evidence_recall": rate(expected - sum(len(r.missed) for r in scams), expected),
         "scam_extra_categories": sum(len(r.extra) for r in scams),
         "genuine_noise_categories": sum(len(r.extra) for r in genuine),
         "median_cue_lag_ms": median([lag for r in results for lag in r.cue_lag_ms]),
@@ -232,7 +255,6 @@ def summarise(results: list[CallResult]) -> dict[str, Any]:
         "median_first_cue_ms": median([r.first_cue_ms for r in scams if r.first_cue_ms is not None]),
         "median_time_to_intervention_ms": median([r.speak_ms for r in scams if r.speak_ms is not None]),
         "tool_calls": sum(r.tool_calls for r in results),
-        "repeat_tool_calls": sum(r.repeat_calls for r in results),
         "dropped_model_audio_chunks": sum(r.dropped_model_audio for r in results),
         "prompt_tokens": sum(r.prompt_tokens for r in results),
         "response_tokens": sum(r.response_tokens for r in results),
@@ -245,15 +267,19 @@ def summarise(results: list[CallResult]) -> dict[str, Any]:
 
 
 def print_report(results: list[CallResult], summary: dict[str, Any]) -> None:
-    head = [("scenario", 32), ("warn", 6), ("speak", 6), ("score", 6), ("calls", 6), ("rep", 4), ("drop", 6)]
+    head = [("scenario", 32), ("warn", 6), ("speak", 6), ("score", 6), ("verdict", 12), ("scam type", 22),
+            ("calls", 6), ("drop", 6)]
     print("".join(f"{name:<{width}}" for name, width in head) + f"{'cue lag':>9}{'speak lag':>10}  missed / extra")
     for r in results:
         cues = ", ".join([f"-{c}" for c in r.missed] + [f"+{c}" for c in r.extra])
+        kind = r.assessed_scenario or "-"
+        if r.label == "scam" and r.assessed_scenario != r.scenario_label:
+            kind += " (x)"
         if r.failed:
             cues = f"STREAM FAILED ({r.failed}) {cues}"
         print(
             f"{r.scenario_id:<32}{'yes' if r.warned else '-':<6}{'yes' if r.intervened else '-':<6}{r.max_score:<6}"
-            f"{r.tool_calls:<6}{r.repeat_calls:<4}{r.dropped_model_audio:<6}"
+            f"{r.final_verdict or '-':<12}{kind:<22}{r.tool_calls:<6}{r.dropped_model_audio:<6}"
             f"{_ms(median(r.cue_lag_ms)):>9}{_ms(r.speak_lag_ms):>10}  {cues}"
         )
     print()

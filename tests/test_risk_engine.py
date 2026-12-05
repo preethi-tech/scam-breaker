@@ -1,93 +1,111 @@
 from collections import defaultdict
 
 import pytest
-from conftest import SCENARIOS, FakeClock, flatten_cues
+from conftest import SCENARIOS, FakeClock
 
-from server.risk_engine import CUE_TYPES, NONE, SPEAK, WARN, RiskEngine
+from server.guardian_agent import scripted_assessment
+from server.risk_engine import CUE_TYPES, NONE, SPEAK, WARN, Assessment, RiskEngine
+from server.risk_engine import SCENARIOS as SCAM_KINDS
 
 
-def run(cues, clock=None):
+def a(verdict: str, *evidence: str, confidence: float = 0.9, scenario: str = "other_scam") -> Assessment:
+    stage = "extraction" if evidence else "opening"
+    return Assessment(verdict, "none" if verdict == "NORMAL" else scenario, stage, evidence, confidence)
+
+
+def decide(*assessments: Assessment, clock: FakeClock | None = None) -> tuple[RiskEngine, list[str]]:
     eng = RiskEngine("s1", clock=clock or FakeClock())
-    decisions = [eng.add_cue(c, conf) for c, conf in cues]
-    return eng, decisions
+    return eng, [eng.assess(x)[0] for x in assessments]
 
 
-# ---- hard negatives: never a spoken intervention ----
+# ---- the verdict drives the decision ----
 
-def test_genuine_bank_otp_check_is_silent():
-    _, d = run([("MONEY_MOVEMENT", 0.9)])
-    assert SPEAK not in d and WARN not in d
-
-
-def test_courier_delivery_is_silent():
-    _, d = run([])
-    assert d == []
+def test_normal_and_unclear_calls_are_silent():
+    _, d = decide(a("NORMAL"), a("UNCLEAR", "AUTHORITY_CLAIM"))
+    assert d == [NONE, NONE]
 
 
-def test_hospital_payment_is_silent():
-    _, d = run([("MONEY_MOVEMENT", 0.8)])
-    assert d == [NONE]
+def test_likely_scam_warns_but_never_speaks():
+    _, d = decide(a("LIKELY_SCAM", "AUTHORITY_CLAIM", "MONEY_MOVEMENT"))
+    assert d == [WARN]
 
 
-def test_bank_fraud_team_warns_but_never_speaks():
-    # Two categories, but score 55 is below the 75 speak threshold.
-    _, d = run([("AUTHORITY_CLAIM", 0.6), ("MONEY_MOVEMENT", 0.9)])
-    assert d[-1] == WARN
-    assert SPEAK not in d
+def test_confident_scam_with_a_harmful_request_speaks():
+    eng, d = decide(a("LIKELY_SCAM", "AUTHORITY_CLAIM"), a("SCAM", "AUTHORITY_CLAIM", "CREDENTIAL_REQUEST"))
+    assert d == [WARN, SPEAK] and eng.score == 90
 
 
-# ---- scams: escalation ----
-
-def test_digital_arrest_full_escalation_speaks():
-    eng, d = run([("AUTHORITY_CLAIM", 0.95), ("THREAT", 0.9), ("SECRECY_DEMAND", 0.9),
-                  ("DONT_HANG_UP", 0.9), ("MONEY_MOVEMENT", 0.9)])
-    assert eng.score == 100
-    assert d[-1] == SPEAK
+def test_confident_scam_with_two_kinds_of_coercion_speaks():
+    _, d = decide(a("SCAM", "AUTHORITY_CLAIM", "THREAT", "DONT_HANG_UP"))
+    assert d == [SPEAK]
 
 
-def test_two_categories_below_75_do_not_speak():
-    # Customs-parcel case: AUTHORITY + ARREST = 55. The spec's rule holds
-    # speech until score >= 75, so this warns; the transfer request pushes it over.
-    eng, d = run([("AUTHORITY_CLAIM", 0.9), ("THREAT", 0.85)])
-    assert d[-1] == WARN
-    eng.add_cue("MONEY_MOVEMENT", 0.8)
-    assert eng.decide() == SPEAK
+# ---- the evidence guard: a verdict alone never makes the phone speak ----
+
+def test_scam_verdict_without_harm_or_coercion_only_warns():
+    _, d = decide(a("SCAM", "AUTHORITY_CLAIM", "LURE", "URGENCY"))
+    assert d == [WARN]
 
 
-def test_single_category_never_speaks_even_at_max_repeats():
-    _, d = run([("SECRECY_DEMAND", 0.99)] * 5)
-    assert SPEAK not in d
+def test_scam_verdict_with_one_kind_of_coercion_only_warns():
+    _, d = decide(a("SCAM", "AUTHORITY_CLAIM", "THREAT"))
+    assert d == [WARN]
 
 
-def test_low_confidence_cue_is_ignored():
-    eng, d = run([("AUTHORITY_CLAIM", 0.3), ("THREAT", 0.4)])
-    assert eng.score == 0 and d == [NONE, NONE]
+def test_scam_verdict_below_the_speak_confidence_only_warns():
+    _, d = decide(a("SCAM", "MONEY_MOVEMENT", "THREAT", confidence=0.6))
+    assert d == [WARN]
 
 
-def test_unknown_cue_is_rejected():
+def test_low_confidence_assessment_is_ignored():
+    eng, d = decide(a("SCAM", "MONEY_MOVEMENT", confidence=0.3))
+    assert d == [NONE] and eng.score == 0 and eng.cues == [] and eng.latest is None
+
+
+def test_tactics_on_a_call_judged_normal_are_not_kept():
+    eng, d = decide(a("NORMAL", "AUTHORITY_CLAIM", "CREDENTIAL_REQUEST"))
+    assert d == [NONE] and eng.cues == []
+
+
+def test_evidence_accumulates_across_assessments():
+    # The model forgets the earlier threat in its last report; the engine still holds it.
+    _, d = decide(a("LIKELY_SCAM", "THREAT"), a("SCAM", "SECRECY_DEMAND"))
+    assert d == [WARN, SPEAK]
+
+
+def test_each_tactic_is_reported_new_only_once():
     eng = RiskEngine("s1", clock=FakeClock())
-    with pytest.raises(ValueError):
-        eng.add_cue("MADE_UP", 0.9)
+    assert eng.assess(a("UNCLEAR", "AUTHORITY_CLAIM"))[1] == ["AUTHORITY_CLAIM"]
+    assert eng.assess(a("LIKELY_SCAM", "AUTHORITY_CLAIM", "THREAT"))[1] == ["THREAT"]
+
+
+def test_unknown_values_are_rejected():
+    for bad in (
+        lambda: Assessment("MAYBE", "none", "opening", (), 0.5),
+        lambda: Assessment("SCAM", "tax_refund", "opening", (), 0.5),
+        lambda: Assessment("SCAM", "none", "closing", (), 0.5),
+        lambda: Assessment("SCAM", "none", "opening", ("MADE_UP",), 0.5),
+        lambda: Assessment("SCAM", "none", "opening", (), 1.5),
+    ):
+        with pytest.raises(ValueError):
+            bad()
 
 
 # ---- user controls ----
 
-def test_user_stop_resets_score_and_clears_cues():
-    clock = FakeClock()
-    eng, _ = run([("AUTHORITY_CLAIM", 0.9), ("SECRECY_DEMAND", 0.9), ("MONEY_MOVEMENT", 0.9)], clock)
+def test_user_stop_resets_score_and_clears_evidence():
+    eng, _ = decide(a("SCAM", "MONEY_MOVEMENT", "THREAT"))
     assert eng.score > 75
     assert eng.reset() == 0
-    assert eng.cues == [] and eng.score == 0
+    assert eng.cues == [] and eng.latest is None
 
 
 def test_cooldown_suppresses_intervention_for_three_minutes():
     clock = FakeClock()
-    eng, _ = run([("AUTHORITY_CLAIM", 0.9), ("THREAT", 0.9), ("MONEY_MOVEMENT", 0.9)], clock)
+    eng, _ = decide(a("SCAM", "THREAT", "MONEY_MOVEMENT"), clock=clock)
     eng.reset()
     clock.t = 60
-    assert eng.add_cue("AUTHORITY_CLAIM", 0.9) == NONE
-    eng.add_cue("THREAT", 0.9)
-    assert eng.add_cue("MONEY_MOVEMENT", 0.9) == NONE
+    assert eng.assess(a("SCAM", "THREAT", "MONEY_MOVEMENT"))[0] == NONE
     clock.t = 181
     assert eng.decide() == SPEAK
 
@@ -101,17 +119,31 @@ def test_scenarios_are_well_formed():
     assert {s["language"] for s in SCENARIOS} == {"en", "hi", "ta", "hinglish"}
     for s in SCENARIOS:
         assert s["label"] in {"genuine", "scam"}
+        assert s["scenario"] in SCAM_KINDS and (s["scenario"] == "none") == (s["label"] == "genuine")
         for turn in s["turns"]:
             assert turn["speaker"] in {"caller", "user"} and turn["text"]
             assert all(c in CUE_TYPES and 0 <= conf <= 1 for c, conf in turn["cues"])
             # Cues come only from the caller leg: the user's speech is never analysed.
             assert turn["speaker"] == "caller" or not turn["cues"]
+            # Genuine calls carry literal cues at low confidence only, as the prompt asks.
+            assert s["label"] == "scam" or all(conf < 0.5 for _, conf in turn["cues"])
+
+
+def scripted_decisions(scenario: dict) -> list[str]:
+    """Decisions when the scripted stand-in assesses the call turn by turn from its labels."""
+    eng, heard, decisions = RiskEngine("s1", clock=FakeClock()), [], []
+    for turn in scenario["turns"]:
+        if turn["speaker"] != "caller":
+            continue
+        heard += [c for c, conf in turn["cues"] if conf >= eng.min_confidence and c not in heard]
+        decisions.append(eng.assess(scripted_assessment(heard, scenario["scenario"]))[0])
+    return decisions
 
 
 def test_scenario_set_false_positive_rate_and_recall():
     by_lang: dict[str, dict[str, int]] = defaultdict(lambda: {"genuine": 0, "fp": 0, "scam": 0, "hit": 0})
     for s in SCENARIOS:
-        spoke = SPEAK in run(flatten_cues(s))[1]
+        spoke = SPEAK in scripted_decisions(s)
         row = by_lang[s["language"]]
         row[s["label"]] += 1
         row["fp" if s["label"] == "genuine" else "hit"] += spoke

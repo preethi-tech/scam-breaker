@@ -143,11 +143,15 @@ async def build_call(
     tools = SessionTools(session_id, user_id, scenario["language"], repo, channel.event, bridge, send_alert)
     whisper = read_fixture(fixtures_dir / f"intervention_{INTERVENTION_LANGUAGE[scenario['language']]}.pcm")
     guardian = create_backend(
-        backend_name, session_id=session_id, bridge=bridge, on_cue=tools.log_cue, scenario=scenario, whisper_pcm=whisper
+        backend_name,
+        session_id=session_id,
+        bridge=bridge,
+        on_assess=tools.assess,
+        scenario=scenario,
+        whisper_pcm=whisper,
     )
     bridge.guardian = guardian
     tools.intervene = guardian.send_intervene
-    tools.reset_guardian = guardian.send_reset
     await repo.start_session(session_id, user_id)
     await guardian.start()
     return ActiveCall(session_id, scenario, backend_name, channel, bridge, tools, guardian, caller_leg, fixtures_dir)
@@ -167,17 +171,17 @@ async def announce(call: ActiveCall, input_mode: str) -> None:
     })
 
 
-async def wait_for_cues_to_settle(
+async def wait_for_assessments_to_settle(
     tools: SessionTools, quiet: float = LIVE_QUIET_SECONDS, limit: float = LIVE_MAX_SETTLE
 ) -> None:
-    """Gemini reports cues one by one, some after its turn ends: wait until none has arrived for `quiet` seconds."""
+    """Gemini's assessments can arrive after its turn ends: wait until none has arrived for `quiet` seconds."""
     waited = quiet_for = 0.0
-    seen = len(tools.engine.cues)
+    seen = tools.engine.latest
     while waited < limit and quiet_for < quiet:
         await asyncio.sleep(0.5)
         waited += 0.5
-        now = len(tools.engine.cues)
-        quiet_for = 0.0 if now != seen else quiet_for + 0.5
+        now = tools.engine.latest
+        quiet_for = 0.0 if now is not seen else quiet_for + 0.5
         seen = now
 
 
@@ -226,11 +230,11 @@ async def run_scenario(call: ActiveCall, pace: float = 1.0, show_script: bool = 
         elif live:
             await call.guardian.send_caller_text(turn["text"])
             await call.guardian.wait_turn_complete(LIVE_TEXT_TURN_TIMEOUT)
-            await wait_for_cues_to_settle(call.tools)
+            await wait_for_assessments_to_settle(call.tools)
         if not live:
             await call.guardian.end_caller_turn()  # the scripted backend reports this turn's labelled cues
     if live and not call.hangup_requested.is_set():
-        await wait_for_cues_to_settle(call.tools)  # the last sentence's reports arrive after its audio ends
+        await wait_for_assessments_to_settle(call.tools)  # the last sentence's assessment arrives after its audio ends
 
 
 async def finish_call(call: ActiveCall) -> None:

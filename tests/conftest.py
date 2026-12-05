@@ -90,7 +90,7 @@ async def make_call(
 
     engine = RiskEngine(session_id, clock=clock) if clock else None
     tools = SessionTools(session_id, user_id, scn["language"], repo, ui, bridge, bank, engine)
-    backend = ScriptedBackend(scn, bridge, tools.log_cue)
+    backend = ScriptedBackend(scn, bridge, tools.assess)
 
     async def intervene(language: str) -> None:
         call.intervene_calls.append(language)

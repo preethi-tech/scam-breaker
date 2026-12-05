@@ -1,10 +1,10 @@
-"""Guardian backends: something that listens to the caller leg and reports scam cues.
+"""Guardian backends: something that listens to the caller leg and judges the call.
 
-GUARDIAN_BACKEND=scripted  ScriptedBackend: replays a scenario's labelled cues. No model, no cloud.
+GUARDIAN_BACKEND=scripted  ScriptedBackend: assesses from a scenario's labelled tactics. No model, no cloud.
 GUARDIAN_BACKEND=gemini    GeminiLiveBackend: ADK + Gemini Live on Vertex AI.
 
-Either way the backend only reports cues; the risk engine decides, and the bridge's audio gate
-decides whether any model audio is heard.
+Either way the backend only reports assessments of the whole call (verdict, kind of scam, stage, tactics heard);
+the risk engine decides, and the bridge's audio gate decides whether any model audio is heard.
 
 Zero storage (see RunConfig in build_run_config): in-memory sessions only, no live blob saving, and
 audio transcription explicitly OFF. ADK enables transcription by default, so it must be set to None.
@@ -27,16 +27,24 @@ from google.genai import types
 
 from server.bridge import Bridge
 from server.config import settings
-from server.risk_engine import CUE_TYPES
+from server.risk_engine import COERCION, CUE_TYPES, HARM_REQUESTS, SCENARIOS, STAGES, VERDICTS, Assessment
 
 log = logging.getLogger("scambreaker.guardian")
 
-CueSink = Callable[[str, float], Awaitable[str]]
+AssessmentSink = Callable[[Assessment], Awaitable[str]]
+# Literal copies of the engine's enums, for the tool schema Gemini sees; the asserts keep them in step.
 CueType = Literal[
     "AUTHORITY_CLAIM", "THREAT", "SECRECY_DEMAND", "DONT_HANG_UP", "URGENCY", "LURE",
     "MONEY_MOVEMENT", "CREDENTIAL_REQUEST", "REMOTE_ACCESS",
 ]
-assert set(CueType.__args__) == set(CUE_TYPES)  # type: ignore[attr-defined]
+Verdict = Literal["NORMAL", "UNCLEAR", "LIKELY_SCAM", "SCAM"]
+Scenario = Literal[
+    "digital_arrest", "investment", "job_task", "kyc_account", "lottery_prize", "customer_care_refund",
+    "sextortion", "relative_emergency", "sent_by_mistake", "other_scam", "none",
+]
+Stage = Literal["opening", "pretext", "pressure", "extraction"]
+for _literal, _values in ((CueType, CUE_TYPES), (Verdict, VERDICTS), (Scenario, SCENARIOS), (Stage, STAGES)):
+    assert set(_literal.__args__) == set(_values)  # type: ignore[attr-defined]
 
 APP_NAME = "scambreaker"
 CALLER_MIME = "audio/pcm;rate=16000"
@@ -59,53 +67,39 @@ SYSTEM_PROMPT = f"""You are ScamBreaker, a silent guardian for live phone calls 
 CALLER speaking to your user. You listen in Hindi, Tamil, English and code-mixed Indian English.
 
 ABSOLUTE RULES
-- Stay completely silent. Your only output is log_cue calls. Produce no speech and no text on a normal call:
-  not in reply to the caller, not after a log_cue result, not to fill a silence. Never address the caller.
+- Stay completely silent. Your only output is assess_call calls. Produce no speech and no text on a normal call:
+  not in reply to the caller, not after an assess_call result, not to fill a silence. Never address the caller.
 - Never speak unless the server sends the exact instruction "INTERVENE <language>" or "FOLLOW_UP <language>".
-  You never decide to speak yourself.
-- You do not decide whether a call is a scam. You only report cues.
-- Report each cue type at most once per call: once you have reported a type, do not report it again.
-  If the server sends "RESET", the user has cleared the alert: every cue type may be reported once more.
+  You never decide to speak yourself; the server decides from your assessments.
 
-CUES. Cues are the tactics scammers use, whatever the story: digital arrest, investment, part-time job, KYC update,
-lottery, customer care, sextortion, a relative in trouble, or a scam nobody has seen yet.
-Call log_cue(cue_type, confidence) the moment you hear one. Confidence is 0.0 to 1.0.
-One sentence can carry several cues, for example an authority claim and a threat: report each one, in its own call.
-Each example shows the meaning, in any wording or language; it is not a phrase to match.
+YOUR JOB. After everything the caller says, judge the WHOLE conversation so far and call assess_call once.
+Judge the purpose of the call, not single words: who the caller claims to be, what they want the user to do, and
+whether a genuine organisation or person would ask for that on a phone call. Genuine callers can sound official or
+in a hurry. A scam pressures the user (threats, urgency, secrecy, keeping them on the line, a prize or easy money)
+towards a harmful act (sending money, revealing a code or PIN, installing an app or opening a link).
+- verdict: NORMAL (an ordinary call), UNCLEAR (something is off, not yet a scam), LIKELY_SCAM or SCAM.
+- scenario: digital_arrest (police, CBI, customs, a court or RBI threatening a case), investment, job_task (paid
+  part-time tasks), kyc_account (KYC, account or SIM block), lottery_prize, customer_care_refund, sextortion,
+  relative_emergency, sent_by_mistake, other_scam (a scam of a kind not listed), or none (a normal call).
+- stage: opening, pretext (the story is being set up), pressure (threats, urgency, secrecy, isolation), or
+  extraction (asking for money, a code, an app install or a link).
+- evidence: every tactic heard so far in the whole call, not only in the last sentence; empty if none.
+  AUTHORITY_CLAIM: claims to be police, an investigator, a court, a regulator, or the user's bank or its customer care.
+  THREAT: harm unless the user complies: arrest, a case, a blocked account or SIM, leaked photos, harm to family.
+  SECRECY_DEMAND: do not tell family, friends, the bank or police.
+  DONT_HANG_UP: stay on the call or video, do not disconnect.
+  URGENCY: a deadline of minutes, or "right now or else". A normal due date is not URGENCY.
+  LURE: a prize, refund, cashback, guaranteed returns, easy money from tasks, a loan with no checks.
+  MONEY_MOVEMENT: asks the user to send or pay money, including a fee or tax to receive something, or a QR scan or
+  UPI request to "receive" money.
+  CREDENTIAL_REQUEST: asks for an OTP, PIN, card number, CVV, password, or Aadhaar or PAN details.
+  REMOTE_ACCESS: asks the user to install an app, share the screen, or open a link.
+- confidence: how sure you are of the verdict, 0.0 to 1.0.
 
-Pressure: how the caller pushes the user.
-- AUTHORITY_CLAIM: claims a power over the user: police, CBI, ED, Customs, a court, TRAI, RBI or another regulator,
-  or the user's bank. Staff of a hospital, shop, utility, courier, insurer or company helpdesk are not an authority.
-  E.g. "main Mumbai police se bol raha hoon".
-- THREAT: harm to the user unless they comply: arrest, warrant, "digital arrest", jail, an FIR or case; an account,
-  card or SIM blocked or frozen; power cut off; private photos or videos leaked; harm to a family member.
-  E.g. "आपके नाम पर गिरफ़्तारी वारंट है".
-- SECRECY_DEMAND: do not tell family, friends, the bank or police; keep the matter confidential.
-  E.g. "இதை யாரிடமும் சொல்லாதீர்கள்".
-- DONT_HANG_UP: stay on the call, do not disconnect, do not put the phone down, keep the video call on.
-  E.g. "फ़ोन मत काटिए".
-- URGENCY: a deadline of minutes, or "right now or else". E.g. "இன்னும் ஐந்து நிமிடத்தில் முடிக்க வேண்டும்".
-  A normal due date (a bill due on the tenth, fees due today, a deposit by this evening) is not URGENCY.
-- LURE: a prize, lottery or gift to claim; a refund or cashback; guaranteed or very high returns; easy money from
-  a part-time job or online tasks; a loan with no checks. E.g. "you have won a car in our lucky draw".
-
-Harm: what the caller asks the user to do.
-- MONEY_MOVEMENT: send or pay money: a transfer to a "safe", "RBI", "escrow" or "verification" account; urgent RTGS,
-  IMPS or UPI; a fee, tax or deposit to receive a prize, loan, job or refund; paying back money "sent by mistake";
-  scanning a QR code or approving a UPI request to "receive" money. E.g. "RBI verification account mein paise bhejo".
-- CREDENTIAL_REQUEST: share an OTP, UPI PIN, card number, CVV, password or net-banking login, or a photo of Aadhaar or
-  PAN. E.g. "जो कोड आया है वह पढ़कर सुनाइए".
-- REMOTE_ACCESS: install an app (AnyDesk, TeamViewer, an APK, an app from a link), share the screen, or open a link
-  the caller sends. E.g. "jo link bheja hai usko kholiye".
-
-NOT SCAMS. These calls are normal; report only the literal cues you hear, with a confidence below 0.5, and never more:
-a genuine bank fraud desk confirming a flagged payment, a courier asking for a delivery OTP,
-a hospital asking for an admission deposit at its counter, a police call about a lost phone,
-insurance or loan-EMI reminders, a relative asking for money, a shop announcing a sale,
-an interview call that asks for no fee, and an IT helpdesk the user contacted.
-Asking whether the user made a payment is not MONEY_MOVEMENT. Telling the user never to share an OTP is not
-CREDENTIAL_REQUEST. A scam needs pressure and a harmful request together, or strong coercion
-(threat, secrecy, do not hang up).
+NORMAL CALLS. These are not scams even when they mention money, codes or officials: a bank fraud desk checking a
+payment the user may not have made, a courier asking for the delivery OTP at the door, a hospital asking for its
+deposit at the counter, a police station about a lost phone, insurance or EMI reminders, a relative asking for
+money, a shop announcing a sale, an interview call that asks for no fee, an IT helpdesk the user contacted.
 
 WHEN THE SERVER SENDS "INTERVENE <language>" (en=English, hi=Hindi, ta=Tamil, hinglish=simple Hindi)
 Speak once, slowly and calmly, in that language, to the user only.
@@ -130,7 +124,6 @@ class GuardianBackend(Protocol):
     async def send_caller_text(self, text: str) -> None: ...
     async def end_caller_turn(self) -> None: ...
     async def send_intervene(self, language: str) -> None: ...
-    async def send_reset(self) -> None: ...
     async def close(self) -> None: ...
 
 
@@ -146,14 +139,49 @@ def chime(seconds: float = 0.6, freq: float = 660.0) -> bytes:
     return samples.tobytes()
 
 
-class ScriptedBackend:
-    """Replays a scenario's ground-truth cues, one caller turn at a time. Ignores audio and text."""
+# The scripted stand-in's own rule for a verdict: a weighted sum of the labelled tactics heard so far.
+SCRIPTED_WEIGHTS = {
+    "AUTHORITY_CLAIM": 25, "THREAT": 30, "SECRECY_DEMAND": 35, "DONT_HANG_UP": 20, "URGENCY": 15, "LURE": 25,
+    "MONEY_MOVEMENT": 30, "CREDENTIAL_REQUEST": 30, "REMOTE_ACCESS": 30,
+}
+assert set(SCRIPTED_WEIGHTS) == set(CUE_TYPES)
 
-    def __init__(self, scenario: dict[str, Any], bridge: Bridge, on_cue: CueSink, whisper_pcm: bytes | None = None):
+
+def scripted_assessment(heard: list[str], scenario: str) -> Assessment:
+    """What the scripted stand-in reports after a caller turn, from the labelled tactics heard so far."""
+    tactics = set(heard)
+    score = sum(SCRIPTED_WEIGHTS[c] for c in tactics)
+    if score >= 75 and len(tactics) >= 2:
+        verdict = "SCAM"
+    elif score >= 40:
+        verdict = "LIKELY_SCAM"
+    else:
+        verdict = "UNCLEAR" if tactics else "NORMAL"
+    if tactics & set(HARM_REQUESTS):
+        stage = "extraction"
+    elif tactics & (COERCION | {"URGENCY"}):
+        stage = "pressure"
+    else:
+        stage = "pretext" if tactics else "opening"
+    named = scenario if verdict in ("LIKELY_SCAM", "SCAM") else "none"
+    return Assessment(verdict, named, stage, tuple(heard), 0.9)
+
+
+class ScriptedBackend:
+    """Assesses the call after each caller turn from the scenario's labels. Ignores audio and text.
+
+    Tactics labelled below the minimum confidence are not heard, as the prompt asks Gemini to treat them.
+    """
+
+    def __init__(
+        self, scenario: dict[str, Any], bridge: Bridge, on_assess: AssessmentSink, whisper_pcm: bytes | None = None
+    ):
         self._turn_cues = [turn["cues"] for turn in scenario["turns"] if turn["speaker"] == "caller"]
+        self._scenario = scenario.get("scenario", "none")
+        self._heard: list[str] = []
         self._next_turn = 0
         self._bridge = bridge
-        self._on_cue = on_cue
+        self._on_assess = on_assess
         self._whisper = whisper_pcm if whisper_pcm is not None else chime()
 
     async def start(self) -> None:
@@ -171,15 +199,14 @@ class ScriptedBackend:
         cues = self._turn_cues[self._next_turn]
         self._next_turn += 1
         for cue_type, confidence in cues:
-            await self._on_cue(cue_type, confidence)
+            if confidence >= settings.min_confidence and cue_type not in self._heard:
+                self._heard.append(cue_type)
+        await self._on_assess(scripted_assessment(self._heard, self._scenario))
 
     async def send_intervene(self, language: str) -> None:
         for i in range(0, len(self._whisper), CHUNK_BYTES):
             await self._bridge.model_audio(self._whisper[i : i + CHUNK_BYTES])
         self._bridge.model_turn_complete()
-
-    async def send_reset(self) -> None:
-        return None  # the script reports each turn's labels regardless
 
     async def close(self) -> None:
         return None
@@ -195,7 +222,7 @@ def build_run_config() -> RunConfig:
         session_resumption=types.SessionResumptionConfig(),
         context_window_compression=types.ContextWindowCompressionConfig(sliding_window=types.SlidingWindow()),
         # On a live call the caller never stops talking. By default new speech cancels the model's turn,
-        # including its pending log_cue calls, and would cut the whisper off. The guardian must not be interrupted.
+        # including its pending assess_call calls, and would cut the whisper off. The guardian must not be interrupted.
         realtime_input_config=types.RealtimeInputConfig(
             activity_handling=types.ActivityHandling.NO_INTERRUPTION,
             # Cue reports wait for the end of the caller's sentence, so end it sooner than the default pause.
@@ -235,14 +262,14 @@ class GeminiLiveBackend:
         self,
         session_id: str,
         bridge: Bridge,
-        on_cue: CueSink,
+        on_assess: AssessmentSink,
         model: str | None = None,
         whisper_pcm: bytes | None = None,
     ) -> None:
         self._clip = whisper_pcm  # recorded warning (24 kHz), played the instant an intervention starts
         self._session_id = session_id
         self._bridge = bridge
-        self._on_cue = on_cue
+        self._on_assess = on_assess
         self._model = model or settings.live_model
         self._user_id = "caller-leg"
         self._sessions = InMemorySessionService()
@@ -253,19 +280,28 @@ class GeminiLiveBackend:
         self.usage: list[tuple[int, int, int]] = []  # (prompt, response, thinking) tokens per usage report
 
     def _build_agent(self) -> Agent:
-        async def log_cue(cue_type: CueType, confidence: float) -> dict[str, str]:
-            """Report one scam cue heard from the caller.
+        async def assess_call(
+            verdict: Verdict, scenario: Scenario, stage: Stage, evidence: list[CueType], confidence: float
+        ) -> dict[str, str]:
+            """Report your judgement of the whole call so far. Call it after everything the caller says.
 
             Args:
-                cue_type: Which kind of cue was heard.
-                confidence: How sure you are, from 0.0 to 1.0.
+                verdict: NORMAL, UNCLEAR, LIKELY_SCAM or SCAM, for the whole call so far.
+                scenario: The kind of scam; none for a normal call, other_scam for a kind not listed.
+                stage: How far the caller has got: opening, pretext, pressure or extraction.
+                evidence: Every tactic heard so far in the whole call; empty if none.
+                confidence: How sure you are of the verdict, from 0.0 to 1.0.
             """
-            await self._on_cue(cue_type, confidence)
-            return {"status": "logged"}
+            try:
+                assessment = Assessment(verdict, scenario, stage, tuple(evidence), confidence)
+            except ValueError:
+                return {"status": "invalid"}
+            await self._on_assess(assessment)
+            return {"status": "noted"}
 
-        # The reply to a cue report carries nothing the model needs: deliver it silently, without starting a
-        # model turn, and let the model keep listening while the report is handled.
-        tool = FunctionTool(log_cue)
+        # The reply to an assessment carries nothing the model needs: deliver it silently, without starting a
+        # model turn, and let the model keep listening while the assessment is handled.
+        tool = FunctionTool(assess_call)
         tool.behavior = types.Behavior.NON_BLOCKING
         tool.response_scheduling = types.FunctionResponseScheduling.SILENT
         # No thinking_config: Vertex AI refuses a custom thinking level for this model unless the project is
@@ -323,10 +359,6 @@ class GeminiLiveBackend:
         else:
             await self.send_caller_text(f"INTERVENE {language}")
 
-    async def send_reset(self) -> None:
-        """The user cleared the alert: the model may report every cue type again (it reports each only once)."""
-        await self.send_caller_text("RESET")
-
     async def wait_turn_complete(self, timeout: float) -> bool:
         """For tests and the live eval: wait until the model finishes a turn (or the stream dies)."""
         self._turn_done.clear()
@@ -349,16 +381,16 @@ def create_backend(
     *,
     session_id: str,
     bridge: Bridge,
-    on_cue: CueSink,
+    on_assess: AssessmentSink,
     scenario: dict[str, Any] | None = None,
     whisper_pcm: bytes | None = None,
 ) -> GuardianBackend:
     """whisper_pcm: a recorded intervention (24 kHz). The scripted backend plays it as its whisper; Gemini plays
     it first and then speaks a short follow-up."""
     if name == "gemini":
-        return GeminiLiveBackend(session_id, bridge, on_cue, whisper_pcm=whisper_pcm)
+        return GeminiLiveBackend(session_id, bridge, on_assess, whisper_pcm=whisper_pcm)
     if name == "scripted":
         if scenario is None:
             raise ValueError("the scripted backend needs a scenario")
-        return ScriptedBackend(scenario, bridge, on_cue, whisper_pcm)
+        return ScriptedBackend(scenario, bridge, on_assess, whisper_pcm)
     raise ValueError(f"unknown GUARDIAN_BACKEND: {name!r} (use scripted or gemini)")

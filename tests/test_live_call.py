@@ -18,10 +18,12 @@ from server.live_call import (
 from server.main import create_app
 from server.mock_call_streamer import FRAME_TAGS, UiChannel, finish_call
 from server.repository import InMemoryRepository
+from server.risk_engine import Assessment
 
 CALLER_PCM = b"\x11\x01" * 800  # 100 ms at 16 kHz
 USER_PCM = b"\x22\x02" * 800
-ESCALATE = [("AUTHORITY_CLAIM", 0.9), ("THREAT", 0.9), ("SECRECY_DEMAND", 0.9)]  # 90: speak
+# A confident SCAM verdict with two kinds of coercion: the engine speaks.
+ESCALATE = Assessment("SCAM", "digital_arrest", "pressure", ("AUTHORITY_CLAIM", "THREAT", "SECRECY_DEMAND"), 0.9)
 
 
 def drain(queue: asyncio.Queue) -> list:
@@ -65,8 +67,7 @@ async def test_live_routing_matches_the_phone_bridge(tmp_path):
 async def test_whisper_reaches_the_user_only_and_the_caller_just_hears_a_hold(tmp_path):
     call, channel, leg, _ = await live(tmp_path)
     drain(channel.queue), drain(leg.queue)
-    for cue, confidence in ESCALATE:
-        await call.tools.log_cue(cue, confidence)
+    await call.tools.assess(ESCALATE)
     await call.bridge.caller_audio(CALLER_PCM)  # the scammer keeps talking during the hold
     await call.bridge.user_audio(USER_PCM)
     to_user, to_caller = drain(channel.queue), drain(leg.queue)
@@ -110,6 +111,7 @@ def test_caller_view_hides_everything_but_hold_resume_and_end():
     hidden = [
         {"type": "risk", "score": 55, "level": "medium", "cues": ["THREAT"], "cooldown": False},
         {"type": "cue", "cue_type": "THREAT", "confidence": 0.9},
+        {"type": "assessment", "verdict": "SCAM", "scenario": "digital_arrest", "stage": "pressure", "confidence": 0.9},
         {"type": "warning", "score": 55},
         {"type": "alert", "alert_id": "a", "summary": "s", "cue_types": [], "contacts": []},
         {"type": "started", "input": "mic"},
@@ -230,8 +232,7 @@ async def test_one_device_audio_reaches_the_guardian_and_is_never_echoed_back(tm
     assert started["input"] == "solo_mic"
     await call.bridge.caller_audio(CALLER_PCM)
     assert heard == [CALLER_PCM], "Gemini hears the phone's own mic as the caller"
-    for cue, confidence in ESCALATE:
-        await call.tools.log_cue(cue, confidence)
+    await call.tools.assess(ESCALATE)
     to_user = drain(channel.queue)
     assert not frames(to_user, CALLER_AUDIO), "the phone never gets its own audio back"
     assert frames(to_user, WHISPER), "but it does get the warning"

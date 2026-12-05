@@ -1,5 +1,5 @@
 import type { CallState } from "../lib/callState";
-import { CUE_INFO, cueLabel, type Latency } from "../lib/events";
+import { CUE_INFO, cueLabel, scamKindLabel, type Latency } from "../lib/events";
 import { Button, Card, Icon } from "./ui";
 
 const HOLD_TEXT = {
@@ -8,16 +8,17 @@ const HOLD_TEXT = {
   mic: "The warning is playing. Your mic is paused so ScamBreaker does not hear itself.",
 };
 
-/** The one card that says what is happening now, in plain words. Built from cue types only. */
+/** The one card that says what is happening now, in plain words. Built from enum values only. */
 export function AlertCard({ state }: { state: CallState }) {
   const advice = state.latestCue ? CUE_INFO[state.latestCue]?.advice : null;
+  const kind = scamKindLabel(state.scamKind);
   if (state.intervening) {
     return (
       <Card tone="red">
         <div className="flex gap-3">
           <Icon name="alert" className="mt-1 h-8 w-8 shrink-0 text-red-400" />
           <div>
-            <p className="text-2xl font-bold text-red-300">This is a scam pattern</p>
+            <p className="text-2xl font-bold text-red-300">This looks like a {kind}</p>
             <p className="mt-1 text-lg font-semibold">You are safe. Hang up now.</p>
             <p className="mt-1 text-slate-300">{HOLD_TEXT[state.mode ?? "call"]}</p>
           </div>
@@ -31,7 +32,7 @@ export function AlertCard({ state }: { state: CallState }) {
         <div className="flex gap-3">
           <Icon name="alert" className="mt-1 h-8 w-8 shrink-0 text-amber-300" />
           <div>
-            <p className="text-2xl font-bold text-amber-200">Possible scam</p>
+            <p className="text-2xl font-bold text-amber-200">Possible {kind}</p>
             {advice && <p className="mt-1 text-lg">{advice}</p>}
             <p className="mt-1 text-slate-300">Do not share codes or move money.</p>
           </div>

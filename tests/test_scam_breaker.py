@@ -8,6 +8,7 @@ from conftest import SCENARIOS, USER_CHUNK, FakeClock, make_call, play, play_tur
 from server import metrics
 from server.bridge import CALLER_AUDIO, USER_AUDIO, WHISPER
 from server.repository import InMemoryRepository
+from server.risk_engine import Assessment
 
 CANARY = "ZXQ-CANARY-7731"
 CUE_LOG_KEYS = {"session_id", "cue_type", "timestamp", "expireAt"}
@@ -44,15 +45,15 @@ async def test_hospital_emergency_call():
 async def test_digital_arrest_full_escalation():
     call = await play(scenario("scam_digital_arrest_cbi"))
     await call.tools.hangup()
-    assert call.tools.engine.score == 100
+    assert call.tools.engine.score == 90
     assert call.intervene_calls == ["en"]
     assert len(call.repo.alerts) == 1
     # Escalation happens at the third cue (score 90): alerts carry the cues known at that moment.
     escalation_cues = ["AUTHORITY_CLAIM", "THREAT", "SECRECY_DEMAND"]
-    assert call.bank_posts == [{"session_id": "s1", "cue_types": escalation_cues}]
+    assert call.bank_posts == [{"session_id": "s1", "cue_types": escalation_cues, "scenario": "digital_arrest"}]
     assert call.tools.report and "1930" in call.tools.report and "threatened the user" in call.tools.report
     assert call.repo.sessions["s1"]["outcome"] == "intervened"
-    assert call.repo.sessions["s1"]["max_risk_score"] == 100
+    assert call.repo.sessions["s1"]["max_risk_score"] == 90
 
 
 async def test_customs_parcel_scam():
@@ -61,11 +62,11 @@ async def test_customs_parcel_scam():
     turns = scn["turns"]
     for turn in turns[:2]:  # AUTHORITY_CLAIM, THREAT
         await play_turn(call, turn)
-    assert call.tools.engine.score == 55
+    assert call.tools.engine.score == 60  # LIKELY_SCAM
     assert call.events("warning") and call.intervene_calls == []
     for turn in turns[2:]:  # user reply, then MONEY_MOVEMENT
         await play_turn(call, turn)
-    assert call.tools.engine.score == 85
+    assert call.tools.engine.score == 90  # SCAM, with a harmful request
     assert call.intervene_calls == ["en"]
 
 
@@ -83,8 +84,9 @@ async def test_user_stop_override():
     # Strong cues inside the 3-minute cooldown: no warning, no speech, gate stays shut.
     warnings_before = len(call.events("warning"))
     clock.t = 60
-    for cue in ("AUTHORITY_CLAIM", "THREAT", "MONEY_MOVEMENT"):
-        await call.tools.log_cue(cue, 0.95)
+    await call.tools.assess(
+        Assessment("SCAM", "digital_arrest", "extraction", ("AUTHORITY_CLAIM", "THREAT", "MONEY_MOVEMENT"), 0.95)
+    )
     await call.bridge.model_audio(b"\x00\x01" * 100)
     assert call.intervene_calls == ["en"]  # only the original one
     assert len(call.events("warning")) == warnings_before
@@ -177,8 +179,16 @@ async def test_logging_filter_redacts_long_model_strings(caplog):
 
 async def test_low_confidence_cue_is_not_stored():
     call = await make_call(scenario("genuine_courier_otp"))
-    await call.tools.log_cue("THREAT", 0.3)
+    await call.tools.assess(Assessment("SCAM", "other_scam", "pressure", ("THREAT",), 0.3))
+    await call.tools.assess(Assessment("NORMAL", "none", "extraction", ("CREDENTIAL_REQUEST",), 0.9))
     assert call.repo.cue_logs == {} and call.events("cue") == []
+
+
+async def test_a_call_judged_normal_keeps_no_scam_type():
+    # Seen in the eval: a genuine police call judged NORMAL, but with scenario digital_arrest.
+    call = await make_call(scenario("genuine_police_lost_phone"))
+    await call.tools.assess(Assessment("NORMAL", "digital_arrest", "opening", ("AUTHORITY_CLAIM",), 0.9))
+    assert call.tools.scenario is None
 
 
 async def test_alert_family_uses_cue_types_only():
@@ -187,8 +197,8 @@ async def test_alert_family_uses_cue_types_only():
     call = await play(scenario("scam_rbi_escrow"), repo=repo)
     [alert] = call.events("alert")
     assert alert["summary"] == (
-        "Possible scam call. The caller claimed to be an official (police, a government agency, a bank or customer "
-        "care); asked the user to send or pay money; told the user to keep the call secret."
+        "Possible digital arrest scam call. The caller claimed to be an official (police, a government agency, "
+        "a bank or customer care); asked the user to send or pay money; told the user to keep the call secret."
     )
     assert alert["contacts"] == [{"name": "Priya", "phone": "+91-90000-00000"}]
 

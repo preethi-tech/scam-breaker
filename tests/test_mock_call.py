@@ -65,9 +65,10 @@ async def test_mock_call_runs_end_to_end_scripted(tmp_path):
     write_fixtures(tmp_path, scn)
     call, items, _ = await run(scn, tmp_path)
     assert events(items, "started")[0]["input"] == "audio"
-    kinds = [i["type"] for i in items if isinstance(i, dict) and i["type"] not in ("script_line", "risk", "cue")]
+    per_turn = ("script_line", "risk", "cue", "assessment")
+    kinds = [i["type"] for i in items if isinstance(i, dict) and i["type"] not in per_turn]
     assert kinds == ["started", "notice", "warning", "intervention", "alert", "ended", "closed"]
-    assert call.tools.engine.score == 100
+    assert call.tools.engine.score == 90
     assert b"".join(frames(items, WHISPER)) == WHISPER_PCM, "the recorded intervention is what the user hears"
 
 

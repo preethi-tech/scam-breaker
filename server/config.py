@@ -24,6 +24,7 @@ class Settings:
     medium_threshold: int = field(default_factory=lambda: int(os.getenv("RISK_MEDIUM_THRESHOLD", "40")))
     high_threshold: int = field(default_factory=lambda: int(os.getenv("RISK_HIGH_THRESHOLD", "75")))
     min_confidence: float = field(default_factory=lambda: float(os.getenv("RISK_MIN_CONFIDENCE", "0.5")))
+    speak_confidence: float = field(default_factory=lambda: float(os.getenv("RISK_SPEAK_CONFIDENCE", "0.7")))
     cooldown_seconds: float = field(default_factory=lambda: float(os.getenv("RISK_COOLDOWN_SECONDS", "180")))
 
 

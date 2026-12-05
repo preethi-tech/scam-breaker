@@ -12,6 +12,9 @@ export interface Latency {
 // audio/text: a scripted recording; mic: a live two-device call; solo_mic: one phone's mic; file: an upload.
 export type InputMode = "audio" | "text" | "mic" | "solo_mic" | "file";
 
+/** The guardian's judgement of the whole call so far. */
+export type Verdict = "NORMAL" | "UNCLEAR" | "LIKELY_SCAM" | "SCAM";
+
 export type UiEvent =
   | { type: "room"; code: string }
   | { type: "started"; session_id: string; scenario_id: string; backend: string; language: string; turns: number; input: InputMode }
@@ -19,6 +22,7 @@ export type UiEvent =
   | { type: "script_line"; n: number; of: number; speaker: "caller" | "user"; text: string }
   | { type: "risk"; score: number; level: RiskLevel; cues: string[]; cooldown: boolean }
   | { type: "cue"; cue_type: string; confidence: number }
+  | { type: "assessment"; verdict: Verdict; scenario: string; stage: string; confidence: number }
   | { type: "warning"; score: number }
   | { type: "intervention"; state: string; language: string }
   | { type: "alert"; alert_id: string; summary: string; cue_types: string[]; contacts: { name: string; phone: string }[] }
@@ -79,6 +83,22 @@ export const CUE_INFO: Record<string, { label: string; advice: string }> = {
     advice: "Never install an app, share your screen or open a link because a caller asked.",
   },
 };
+
+/** Names for the kinds of scam the guardian can recognise. Keep in step with SCENARIO_NAMES in server/tools.py. */
+export const SCAM_KINDS: Record<string, string> = {
+  digital_arrest: "digital arrest",
+  investment: "investment",
+  job_task: "part-time job",
+  kyc_account: "KYC or account-block",
+  lottery_prize: "lottery or prize",
+  customer_care_refund: "fake customer care",
+  sextortion: "sextortion",
+  relative_emergency: "relative-in-trouble",
+  sent_by_mistake: "'money sent by mistake'",
+};
+
+/** "digital arrest scam", or just "scam" when the kind is not one we name. */
+export const scamKindLabel = (kind: string | null): string => (kind && SCAM_KINDS[kind] ? `${SCAM_KINDS[kind]} scam` : "scam");
 
 export const cueLabel = (cue: string): string => CUE_INFO[cue]?.label ?? cue;
 

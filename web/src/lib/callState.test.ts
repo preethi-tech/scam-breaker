@@ -61,6 +61,25 @@ describe("call state", () => {
   });
 });
 
+describe("the guardian's assessment", () => {
+  it("names the kind of scam and keeps it while the verdict changes, until the user stops the alert", () => {
+    const named = run([
+      { type: "assessment", verdict: "LIKELY_SCAM", scenario: "digital_arrest", stage: "pretext", confidence: 0.8 },
+      { type: "assessment", verdict: "SCAM", scenario: "other_scam", stage: "pressure", confidence: 0.9 },
+    ]);
+    expect(named.verdict).toBe("SCAM");
+    expect(named.scamKind).toBe("digital_arrest");
+    const stopped = reducer(named, { type: "risk", score: 0, level: "low", cues: [], cooldown: true });
+    expect(stopped.scamKind).toBeNull();
+    expect(stopped.verdict).toBeNull();
+  });
+
+  it("keeps no scam type from a call judged normal", () => {
+    const state = run([{ type: "assessment", verdict: "NORMAL", scenario: "digital_arrest", stage: "opening", confidence: 0.9 }]);
+    expect(state.scamKind).toBeNull();
+  });
+});
+
 describe("flagged moments", () => {
   it("records when each kind of sign was first heard, with the scripted line when there is one", () => {
     const start = reducer(initialState, { type: "connecting", mode: "recording", sessionId: "s", scenarioId: "x", backend: "scripted" });

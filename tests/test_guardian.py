@@ -15,7 +15,7 @@ from server.guardian_agent import (
     build_run_config,
     create_backend,
 )
-from server.risk_engine import CUE_TYPES
+from server.risk_engine import CUE_TYPES, SCENARIOS, STAGES, VERDICTS, Assessment
 
 SCAM_LINE = (
     "I am an officer from the CBI. There is an arrest warrant in your name, and you must not tell your "
@@ -60,10 +60,10 @@ async def _gemini_backend(clip: bytes | None):
     user = FakeLeg()
     bridge = Bridge("g1", FakeLeg(), user)
 
-    async def on_cue(cue: str, confidence: float) -> str:
+    async def on_assess(assessment: Assessment) -> str:
         return "none"
 
-    backend = GeminiLiveBackend("g1", bridge, on_cue, whisper_pcm=clip)
+    backend = GeminiLiveBackend("g1", bridge, on_assess, whisper_pcm=clip)
     sent: list[str] = []
 
     async def capture(text: str) -> None:
@@ -105,48 +105,35 @@ def test_run_config_whisper_mode_and_long_call_support():
     assert cfg.context_window_compression is not None
 
 
-async def test_log_cue_tool_schema_is_enum_constrained():
-    backend = GeminiLiveBackend("s1", Bridge("s1", FakeLeg(), FakeLeg()), on_cue=_never_called)
-    agent = backend._build_agent()
-    [tool] = agent.tools
+async def test_assess_call_tool_schema_is_enum_constrained():
+    backend = GeminiLiveBackend("s1", Bridge("s1", FakeLeg(), FakeLeg()), on_assess=_never_called)
+    [tool] = backend._build_agent().tools
     declaration = tool._get_declaration()
-    assert declaration.name == "log_cue"
+    assert declaration.name == "assess_call"
     properties = declaration.parameters_json_schema["properties"]
-    assert set(properties["cue_type"]["enum"]) == set(CUE_TYPES)
+    assert set(properties["verdict"]["enum"]) == set(VERDICTS)
+    assert set(properties["scenario"]["enum"]) == set(SCENARIOS)
+    assert set(properties["stage"]["enum"]) == set(STAGES)
+    assert properties["evidence"]["type"] == "array"
+    assert set(properties["evidence"]["items"]["enum"]) == set(CUE_TYPES)
     assert properties["confidence"]["type"] == "number"
 
 
-async def test_cue_reports_do_not_start_a_model_turn():
-    backend = GeminiLiveBackend("s1", Bridge("s1", FakeLeg(), FakeLeg()), on_cue=_never_called)
+async def test_assessments_do_not_start_a_model_turn():
+    backend = GeminiLiveBackend("s1", Bridge("s1", FakeLeg(), FakeLeg()), on_assess=_never_called)
     [tool] = backend._build_agent().tools
     assert isinstance(tool, FunctionTool)
     assert tool.behavior == types.Behavior.NON_BLOCKING
     assert tool.response_scheduling == types.FunctionResponseScheduling.SILENT
 
 
-def test_prompt_reports_each_cue_once_until_reset():
-    assert "at most once per call" in SYSTEM_PROMPT and '"RESET"' in SYSTEM_PROMPT
+def test_prompt_asks_for_a_judgement_of_the_whole_call():
+    assert "assess_call" in SYSTEM_PROMPT and "WHOLE" in SYSTEM_PROMPT
+    for verdict in VERDICTS:
+        assert verdict in SYSTEM_PROMPT
 
 
-async def test_gemini_is_told_when_the_user_clears_the_alert():
-    backend, _, _, sent = await _gemini_backend(None)
-    await backend.send_reset()
-    assert sent == ["RESET"]
-
-
-async def test_user_stop_resets_the_guardian():
-    call = await make_call(scenario("scam_digital_arrest_cbi"))
-    resets: list[bool] = []
-
-    async def reset() -> None:
-        resets.append(True)
-
-    call.tools.reset_guardian = reset
-    await call.tools.user_stop()
-    assert resets == [True]
-
-
-async def _never_called(cue_type: str, confidence: float) -> str:
+async def _never_called(assessment: Assessment) -> str:
     raise AssertionError("not expected")
 
 
@@ -169,14 +156,14 @@ async def test_scripted_whisper_goes_through_the_gate():
 
 def test_create_backend_selects_by_name():
     bridge = Bridge("s1", FakeLeg(), FakeLeg())
-    assert isinstance(create_backend("scripted", session_id="s1", bridge=bridge, on_cue=_never_called,
+    assert isinstance(create_backend("scripted", session_id="s1", bridge=bridge, on_assess=_never_called,
                                      scenario=scenario("scam_customs_parcel")), ScriptedBackend)
-    assert isinstance(create_backend("gemini", session_id="s1", bridge=bridge, on_cue=_never_called),
+    assert isinstance(create_backend("gemini", session_id="s1", bridge=bridge, on_assess=_never_called),
                       GeminiLiveBackend)
     with pytest.raises(ValueError):
-        create_backend("nope", session_id="s1", bridge=bridge, on_cue=_never_called)
+        create_backend("nope", session_id="s1", bridge=bridge, on_assess=_never_called)
     with pytest.raises(ValueError):
-        create_backend("scripted", session_id="s1", bridge=bridge, on_cue=_never_called)
+        create_backend("scripted", session_id="s1", bridge=bridge, on_assess=_never_called)
 
 
 # ---- cloud: real Gemini Live ----
@@ -197,7 +184,7 @@ async def _settle(call, quiet: float = 5.0, limit: float = 45.0) -> None:
 
 async def _gemini_call(text: str):
     call = await make_call(scenario("genuine_courier_otp"), session_id="live-smoke")
-    backend = GeminiLiveBackend("live-smoke", call.bridge, call.tools.log_cue)
+    backend = GeminiLiveBackend("live-smoke", call.bridge, call.tools.assess)
     call.bridge.guardian = backend
     call.tools.intervene = backend.send_intervene
     await backend.start()
@@ -234,7 +221,7 @@ async def test_gemini_silent_on_benign_line():
 @pytest.mark.cloud
 async def test_gemini_whispers_only_after_intervene():
     call = await make_call(scenario("scam_digital_arrest_cbi"), session_id="live-whisper")
-    backend = GeminiLiveBackend("live-whisper", call.bridge, call.tools.log_cue)
+    backend = GeminiLiveBackend("live-whisper", call.bridge, call.tools.assess)
     call.bridge.guardian = backend
     call.tools.intervene = backend.send_intervene
     await backend.start()

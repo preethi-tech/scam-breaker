@@ -1,4 +1,4 @@
-import { levelFor, type InputMode, type Latency, type RiskLevel, type UiEvent } from "./events";
+import { levelFor, SCAM_KINDS, type InputMode, type Latency, type RiskLevel, type UiEvent, type Verdict } from "./events";
 
 /** Which tab started the test: the live two-device call, a recording, or the phone's own mic. */
 export type TestMode = "call" | "recording" | "mic";
@@ -35,6 +35,8 @@ export interface CallState {
   level: RiskLevel;
   cues: string[];
   latestCue: string | null;
+  verdict: Verdict | null; // the guardian's latest judgement of the whole call
+  scamKind: string | null; // the latest kind of scam it named, kept until the user stops the alert
   flags: Flag[];
   cooldown: boolean;
   warning: boolean;
@@ -62,6 +64,8 @@ export const initialState: CallState = {
   level: "low",
   cues: [],
   latestCue: null,
+  verdict: null,
+  scamKind: null,
   flags: [],
   cooldown: false,
   warning: false,
@@ -89,6 +93,7 @@ function describe(e: UiEvent): string {
     case "script_line": return `${e.speaker} line ${e.n}/${e.of}`;
     case "risk": return `risk ${e.score} (${e.level})${e.cooldown ? " cooldown" : ""}`;
     case "cue": return `cue ${e.cue_type} ${e.confidence}`;
+    case "assessment": return `assessed ${e.verdict}, ${e.scenario}, ${e.stage} stage (${e.confidence})`;
     case "warning": return `silent warning at ${e.score}`;
     case "intervention": return `intervention ${e.state} (${e.language})`;
     case "alert": return `family alert sent; contacts: ${e.contacts.length}`;
@@ -131,6 +136,8 @@ export function reducer(state: CallState, action: Action): CallState {
         maxScore: Math.max(state.maxScore, action.score),
         warning: stopped ? false : state.warning,
         intervening: stopped ? false : state.intervening,
+        verdict: stopped ? null : state.verdict,
+        scamKind: stopped ? null : state.scamKind,
       };
     }
     case "cue": {
@@ -138,6 +145,10 @@ export function reducer(state: CallState, action: Action): CallState {
       const flag = { seconds, cue: action.cue_type, line: lastCallerLine(state.lines) };
       const repeat = state.flags.some((f) => f.cue === flag.cue);
       return { ...next, latestCue: action.cue_type, flags: repeat ? state.flags : [...state.flags, flag] };
+    }
+    case "assessment": {
+      const named = action.verdict !== "NORMAL" && action.scenario in SCAM_KINDS;
+      return { ...next, verdict: action.verdict, scamKind: named ? action.scenario : state.scamKind };
     }
     case "warning":
       return { ...next, warning: true };

@@ -480,6 +480,39 @@ session fails to open. The model does think (4.6k thinking tokens over 20 calls)
 Kept the warning rule (score ≥ 40). The scripted run warns on 3 genuine calls because their labels carry cues at
 full confidence; Gemini warned on none. A stricter rule would cost `scam_rbi_escrow` its early warning.
 
+### Whole-call assessment replaces per-cue reports (5 Dec)
+Reporting single cues behaved like keyword spotting: a tactic missed in one sentence (a PIN tagged as money, money
+lost inside a threat) cost the intervention. Now the model calls `assess_call(verdict, scenario, stage, evidence,
+confidence)` after each caller turn, judging the whole conversation so far; `log_cue` and the `RESET` message are
+gone. The engine (`server/risk_engine.py`) keeps the decision deterministic:
+- warn when the verdict is LIKELY_SCAM (60) or SCAM (90);
+- speak only on a SCAM verdict with confidence ≥ `RISK_SPEAK_CONFIDENCE` (0.7) AND evidence of a harmful request
+  (money, a code, an app or link) or two kinds of coercion (threat, secrecy, don't hang up);
+- ignore assessments below the minimum confidence; keep evidence only when the verdict is not NORMAL.
+The scam type goes into the family alert, the bank alert, the 1930 report and the alert card ("Possible digital arrest
+scam"). The cue log stays `{session_id, cue_type, timestamp, expireAt}`: one row per tactic first seen.
+
+Gemini, 31 calls (17 scam, 14 genuine), one run each, same labels:
+
+| Metric | Tactic cues, fixes 1–4 | Whole-call assessment |
+|---|---|---|
+| Intervention on scams | 14 / 17 | **17 / 17** |
+| Spoken false alarms on genuine | 0 / 14 | 0 / 14 |
+| Warning-only false alarms on genuine | 0 / 14 | 1 / 14 (`genuine_relative_urgent_money`) |
+| Scam type named correctly | n/a | 16 / 17 |
+| Scam evidence recall | 85.2% | 85.2% (misses no longer block the intervention) |
+| Median time to intervention (first voice → decision) | 21.1 s | 16.7 s |
+| Median speak lag where the model spoke at the labelled turn | 1101 ms | 1281 ms |
+| Calls where it spoke a turn *before* the labels call for speech | 0 | 6 |
+| Tool calls / model audio dropped by the gate | 67 / 177 chunks | 80 / 0 |
+| Prompt / response / thinking tokens | 146k / 2.9k / 7.0k | 158k / 5.3k / 8.8k |
+
+Notes. The one warning is a relative asking urgently for money and secrecy, which is the relative-in-trouble
+script; the evidence guard kept it silent. `scam_rbi_dont_hang_up_hi` was called a KYC/account scam rather than
+digital arrest. `genuine_bank_fraud_desk` got no assessment at all (harmless here, but the model does sometimes skip
+a turn). The prompt's list of normal calls names the same kinds of call as the genuine test set, so the false-alarm
+rate here is optimistic for unseen calls. Offline (scripted stand-in): 31 / 31.
+
 ### Files
 - `scripts/verify_zero_storage.py`: runs scenarios that contain canary words, then scans:
   1. The in-memory repository, or Firestore via the emulator.

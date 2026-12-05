@@ -62,7 +62,7 @@ def test_digital_arrest_over_websocket(client):
     assert "warning" in kinds and "intervention" in kinds and "alert" in kinds and "ended" in kinds
     assert kinds.index("warning") < kinds.index("intervention") < kinds.index("ended")
     risk = [e["score"] for e in events if e["type"] == "risk"]
-    assert risk == sorted(risk) and risk[-1] == 100
+    assert risk == sorted(risk) and risk[-1] == 90  # SCAM
     whisper = [f for f in frames if f[0] == FRAME_TAGS[WHISPER]]
     assert whisper and all(f[0] == FRAME_TAGS[WHISPER] for f in frames)
     closed = events[-1]
@@ -80,7 +80,7 @@ def test_customs_parcel_warns_then_speaks(client):
     events, _, _ = run_call(client, "scam_customs_parcel")
     kinds = types(events)
     assert kinds.index("warning") < kinds.index("intervention")
-    assert [e["score"] for e in events if e["type"] == "risk"][:2] == [25, 55]
+    assert [e["score"] for e in events if e["type"] == "risk"][:2] == [25, 60]  # UNCLEAR, then LIKELY_SCAM
 
 
 def test_script_lines_can_be_turned_off(client):
@@ -119,7 +119,8 @@ def test_profile_and_contacts_roundtrip_and_feed_the_alert(client):
 def test_bank_receives_cue_types_only(client):
     _, _, session_id = run_call(client, "scam_digital_arrest_cbi")
     mine = [a for a in client.get("/mock-bank/alerts").json() if a["session_id"] == session_id]
-    assert len(mine) == 1 and set(mine[0]) == {"id", "received_at", "session_id", "cue_types"}
+    assert len(mine) == 1 and set(mine[0]) == {"id", "received_at", "session_id", "cue_types", "scenario"}
+    assert mine[0]["scenario"] == "digital_arrest"  # an enum, like the cue types: no words from the call
 
 
 def test_unknown_scenario_is_refused(client):

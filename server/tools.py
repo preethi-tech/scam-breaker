@@ -1,8 +1,8 @@
-"""Tools driven by the guardian's cue reports.
+"""Tools driven by the guardian's assessments.
 
-The model only reports cues through log_cue. The risk engine decides; this module acts on its
-decision. The model never decides to speak. Alerts and reports are built from cue types and
-timestamps only: no quotes, no transcript, no audio.
+The model judges the whole call and reports an Assessment through assess_call. The risk engine decides; this module
+acts on its decision. The model never decides to speak on its own. Alerts and reports are built from the scam type,
+tactic types and timestamps only: no quotes, no transcript, no audio.
 """
 import logging
 from collections.abc import Awaitable, Callable
@@ -12,7 +12,7 @@ from typing import Any
 from server import metrics
 from server.bridge import Bridge
 from server.repository import Repository
-from server.risk_engine import CUE_TYPES, SPEAK, WARN, RiskEngine
+from server.risk_engine import SPEAK, WARN, Assessment, RiskEngine
 
 log = logging.getLogger("scambreaker.tools")
 
@@ -31,16 +31,37 @@ CUE_PHRASES = {
     "REMOTE_ACCESS": "asked the user to install an app, share the screen or open a link",
 }
 
+# The kind of scam, as it reads in a sentence: "Possible {name} scam call."
+SCENARIO_NAMES = {
+    "digital_arrest": "digital arrest",
+    "investment": "investment",
+    "job_task": "part-time job",
+    "kyc_account": "KYC or account-block",
+    "lottery_prize": "lottery or prize",
+    "customer_care_refund": "fake customer care",
+    "sextortion": "sextortion",
+    "relative_emergency": "relative-in-trouble",
+    "sent_by_mistake": "'money sent by mistake'",
+}
+
 UiSink = Callable[[dict[str, Any]], Awaitable[None]]
 BankClient = Callable[[dict[str, Any]], Awaitable[None]]
 Intervener = Callable[[str], Awaitable[None]]
 
 
-def family_summary(cue_types: list[str]) -> str:
-    return "Possible scam call. The caller " + "; ".join(CUE_PHRASES[c] for c in cue_types) + "."
+def scam_kind(scenario: str | None) -> str:
+    name = SCENARIO_NAMES.get(scenario or "")
+    return f"{name} scam" if name else "scam"
 
 
-def format_report(session_id: str, profile: dict[str, str], cue_logs: list[dict[str, Any]]) -> str:
+def family_summary(cue_types: list[str], scenario: str | None = None) -> str:
+    signs = "; ".join(CUE_PHRASES[c] for c in cue_types)
+    return f"Possible {scam_kind(scenario)} call." + (f" The caller {signs}." if signs else "")
+
+
+def format_report(
+    session_id: str, profile: dict[str, str], cue_logs: list[dict[str, Any]], scenario: str | None = None
+) -> str:
     first_seen: dict[str, datetime] = {}
     for doc in cue_logs:
         first_seen.setdefault(doc["cue_type"], doc["timestamp"])
@@ -54,6 +75,7 @@ def format_report(session_id: str, profile: dict[str, str], cue_logs: list[dict[
         f"City: {profile.get('city') or '[your city]'}",
         f"Date of call: {call_date}",
         "Caller's number: [the number that called you]",
+        f"Type of fraud (as assessed during the call): {scam_kind(scenario)}",
         "",
         "Warning signs detected during the call:",
         *(signs or ["- [none recorded]"]),
@@ -89,28 +111,38 @@ class SessionTools:
         self.bank = bank
         self.engine = engine or RiskEngine(session_id)
         self.intervene: Intervener | None = None  # set once the guardian backend exists
-        self.reset_guardian: Callable[[], Awaitable[None]] | None = None  # lets it report every cue type again
+        self.scenario: str | None = None  # the latest kind of scam the guardian named, for alerts and the report
         self.warned = False
         self.intervened = False
         self.max_score = 0
         self.outcome = "clear"
         self.report: str | None = None
 
-    async def log_cue(self, cue_type: str, confidence: float) -> str:
-        """Validate a cue, update the engine, keep the minimal cue log, and act on the decision."""
-        if cue_type not in CUE_TYPES:
-            raise ValueError(f"unknown cue type: {cue_type}")
-        if not 0.0 <= confidence <= 1.0:
-            raise ValueError("confidence must be between 0 and 1")
-        metrics.mark(self.session_id, "cue_received")
-        decision = self.engine.add_cue(cue_type, confidence)
+    async def assess(self, assessment: Assessment) -> str:
+        """Take the guardian's latest judgement of the call, keep the minimal cue log, and act on the decision."""
+        decision, new = self.engine.assess(assessment)
+        if new:
+            metrics.mark(self.session_id, "cue_received")
         metrics.mark(self.session_id, "decision")
-        log.info("cue session=%s type=%s decision=%s", self.session_id, cue_type, decision)
-        if confidence < self.engine.min_confidence:
+        log.info(
+            "assessment session=%s verdict=%s scenario=%s stage=%s decision=%s",
+            self.session_id, assessment.verdict, assessment.scenario, assessment.stage, decision,
+        )
+        for cue_type in new:
+            await self.repo.add_cue_log(self.session_id, cue_type)
+            await self.ui({"type": "cue", "cue_type": cue_type, "confidence": assessment.confidence})
+        if assessment.confidence < self.engine.min_confidence:
             return decision
-        await self.repo.add_cue_log(self.session_id, cue_type)
+        if assessment.verdict != "NORMAL" and assessment.scenario not in ("none", "other_scam"):
+            self.scenario = assessment.scenario
         self.max_score = max(self.max_score, self.engine.score)
-        await self.ui({"type": "cue", "cue_type": cue_type, "confidence": confidence})
+        await self.ui({
+            "type": "assessment",
+            "verdict": assessment.verdict,
+            "scenario": assessment.scenario,
+            "stage": assessment.stage,
+            "confidence": assessment.confidence,
+        })
         await self._push_risk()
         if decision == WARN and not self.warned:
             await self.raise_warning()
@@ -143,7 +175,7 @@ class SessionTools:
 
     async def alert_family(self) -> str:
         cue_types = self._cue_types_in_order()
-        summary = family_summary(cue_types)
+        summary = family_summary(cue_types, self.scenario)
         alert_id = await self.repo.add_alert(self.user_id, self.session_id, summary, cue_types)
         contacts = await self.repo.list_trusted_contacts(self.user_id)
         log.info("family_alert session=%s contacts=%d", self.session_id, len(contacts))
@@ -157,23 +189,22 @@ class SessionTools:
         return alert_id
 
     async def alert_bank(self) -> None:
-        await self.bank({"session_id": self.session_id, "cue_types": self._cue_types_in_order()})
+        await self.bank({"session_id": self.session_id, "cue_types": self._cue_types_in_order(),
+                         "scenario": self.scenario})
         log.info("bank_alert session=%s", self.session_id)
 
     async def draft_report(self) -> str:
         profile = await self.repo.get_profile(self.user_id)
         cue_logs = await self.repo.session_cue_logs(self.session_id)
-        return format_report(self.session_id, profile, cue_logs)
+        return format_report(self.session_id, profile, cue_logs, self.scenario)
 
     async def user_stop(self) -> None:
-        """'Stop' or 'Not a Scam': score to 0, cues cleared, cooldown, gate closed, call off hold."""
+        """'Stop' or 'Not a Scam': assessment and evidence cleared, cooldown, gate closed, call off hold."""
         self.engine.reset()
         self.bridge.end_intervention()
         self.warned = self.intervened = False
         self.outcome = "user_stopped"
         log.info("reset session=%s", self.session_id)
-        if self.reset_guardian is not None:
-            await self.reset_guardian()
         await self._push_risk()
 
     async def hangup(self) -> None:
