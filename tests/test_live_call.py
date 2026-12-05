@@ -92,11 +92,11 @@ async def test_notice_waits_for_the_caller_device_to_be_ready(tmp_path):
     ready = asyncio.Event()
     task = asyncio.create_task(notice_when_ready(call, ready, timeout=5))
     await asyncio.sleep(0.05)
-    assert drain(leg.queue) == [], "nothing plays while the phone is still asking for the microphone"
+    assert drain(channel.queue) == [], "nothing plays while the caller's phone is still asking for the microphone"
     ready.set()
     await task
-    assert frames(drain(leg.queue), NOTICE) == [NOTICE_PCM], "the caller hears the notice once ready"
-    assert frames(drain(channel.queue), NOTICE) == [NOTICE_PCM], "and so does the protected user"
+    assert frames(drain(leg.queue), NOTICE) == [], "the caller never hears the notice"
+    assert frames(drain(channel.queue), NOTICE) == [NOTICE_PCM], "only the protected user does"
 
 
 async def test_notice_still_plays_if_the_page_never_reports_ready(tmp_path):
@@ -104,7 +104,8 @@ async def test_notice_still_plays_if_the_page_never_reports_ready(tmp_path):
     call, channel, leg, _ = await live(tmp_path)
     drain(channel.queue), drain(leg.queue)
     await notice_when_ready(call, asyncio.Event(), timeout=0.05)
-    assert frames(drain(leg.queue), NOTICE) == [NOTICE_PCM]
+    assert frames(drain(leg.queue), NOTICE) == []
+    assert frames(drain(channel.queue), NOTICE) == [NOTICE_PCM]
 
 
 def test_caller_view_hides_everything_but_hold_resume_and_end():
@@ -154,7 +155,6 @@ def test_the_ready_message_releases_the_notice_over_the_socket(tmp_path):
         with client.websocket_connect(f"/ws/live-caller/{code}") as caller:
             next_json(caller)
             caller.send_json({"type": "ready"})
-            assert next_bytes(caller) == bytes([FRAME_TAGS[NOTICE]]) + NOTICE_PCM
             assert next_bytes(user) == bytes([FRAME_TAGS[NOTICE]]) + NOTICE_PCM
             caller.send_json({"type": "hangup"})
 

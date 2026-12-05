@@ -111,14 +111,13 @@ async def start_solo_call(
 
 
 async def notice_when_ready(call: ActiveCall, ready: asyncio.Event, timeout: float = READY_TIMEOUT) -> None:
-    """Play 'AI protection is on' to both sides once the caller's device can play sound.
+    """Play 'AI protection is on' to the protected user only, once the caller has joined and their device is ready.
 
-    A phone that is still showing the microphone permission prompt plays nothing, so the notice used to be lost.
-    The timeout covers a page that never reports ready.
+    The caller must not hear it: the protection is silent to them. The timeout covers a page that never reports ready.
     """
     with contextlib.suppress(TimeoutError):
         await asyncio.wait_for(ready.wait(), timeout)
-    await play_notice(call)
+    await play_notice(call, to_caller=False)
 
 
 async def watch_live_call(call: ActiveCall, max_seconds: float = LIVE_MAX_SECONDS) -> str:

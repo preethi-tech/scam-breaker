@@ -192,13 +192,13 @@ async def stream_pcm(send: Callable[[bytes], Awaitable[None]], pcm: bytes, realt
             await asyncio.sleep(0.1)
 
 
-async def play_notice(call: ActiveCall) -> None:
-    """'AI scam protection is active for this call', in English then Hindi, to both legs."""
+async def play_notice(call: ActiveCall, to_caller: bool = True) -> None:
+    """'AI scam protection is active for this call', in English then Hindi. A live caller never hears it."""
     played = False
     for language in NOTICE_TEXT:
         pcm = read_fixture(call.fixtures_dir / f"notice_{language}.pcm")
         if pcm:
-            await call.bridge.play_notice(pcm)
+            await call.bridge.play_notice(pcm, to_caller)
             played = True
     await call.channel.event({"type": "notice", "text": NOTICE_TEXT["en"], "audio": played})
 

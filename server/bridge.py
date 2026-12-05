@@ -24,7 +24,7 @@ def is_voiced(pcm: bytes) -> bool:
 CALLER_AUDIO = "caller_audio"  # 16 kHz caller speech, played to the user
 USER_AUDIO = "user_audio"  # 16 kHz user speech, played to the caller
 WHISPER = "whisper"  # 24 kHz model audio, user leg only
-NOTICE = "notice"  # "AI scam protection is active", played to both legs
+NOTICE = "notice"  # "AI scam protection is active", played to the user (and to a mock caller leg)
 
 
 class Leg(Protocol):
@@ -61,8 +61,9 @@ class Bridge:
         self._audio_seen = False
         self._voice_heard = False
 
-    async def play_notice(self, pcm: bytes) -> None:
-        await self._caller.write(NOTICE, pcm)
+    async def play_notice(self, pcm: bytes, to_caller: bool = True) -> None:
+        if to_caller:
+            await self._caller.write(NOTICE, pcm)
         await self._user.write(NOTICE, pcm)
 
     async def caller_audio(self, pcm: bytes) -> None:
