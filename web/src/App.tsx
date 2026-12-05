@@ -1,16 +1,37 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useCall } from "./lib/useCall";
 import { FamilyAlert } from "./screens/FamilyAlert";
 import { LiveCall } from "./screens/LiveCall";
 import { Privacy } from "./screens/Privacy";
 import { Report } from "./screens/Report";
+import { hasFirebaseConfig, initializeFirebase } from "./firebase";
 
 const TABS = ["Live call", "Family alert", "Privacy", "Report"] as const;
 type Tab = (typeof TABS)[number];
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("Live call");
+  const [ready, setReady] = useState(false);
   const call = useCall();
+
+  useEffect(() => {
+    const setup = async () => {
+      if (hasFirebaseConfig) await initializeFirebase();
+      setReady(true);
+    };
+    setup();
+  }, []);
+
+  if (!ready) {
+    return (
+      <div className="mx-auto max-w-3xl p-4">
+        <header className="mb-4">
+          <h1 className="text-3xl font-bold">ScamBreaker</h1>
+          <p className="text-slate-600">Signing in...</p>
+        </header>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-3xl p-4">

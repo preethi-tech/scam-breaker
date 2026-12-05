@@ -3,6 +3,7 @@ import { WS_BASE } from "./api";
 import { FramePlayer } from "./audio";
 import { initialState, reducer } from "./callState";
 import type { UiEvent } from "./events";
+import { getToken } from "../firebase";
 
 export type Backend = "scripted" | "gemini";
 
@@ -28,7 +29,11 @@ export function useCall() {
       const sessionId = crypto.randomUUID().replaceAll("-", "");
       dispatch({ type: "connecting", sessionId, scenarioId, backend });
       player.current = new FramePlayer(); // created inside the click so the browser allows audio
-      const socket = new WebSocket(`${WS_BASE}/ws/ui/${sessionId}`);
+
+      const token = getToken();
+      const wsUrl = token ? `${WS_BASE}/ws/ui/${sessionId}?token=${encodeURIComponent(token)}` : `${WS_BASE}/ws/ui/${sessionId}`;
+
+      const socket = new WebSocket(wsUrl);
       socket.binaryType = "arraybuffer";
       socket.onmessage = (message) => {
         if (typeof message.data === "string") dispatch(JSON.parse(message.data) as UiEvent);
@@ -37,6 +42,8 @@ export function useCall() {
       socket.onerror = () => dispatch({ type: "error", message: "cannot reach the backend; is it running?" });
       socket.onopen = () => {
         const query = new URLSearchParams({ session_id: sessionId, backend, pace: String(pace) });
+        const token = getToken();
+        if (token) query.set("token", token);
         call.current = new WebSocket(`${WS_BASE}/ws/mock-call/${scenarioId}?${query}`);
         call.current.onmessage = (m) => {
           const event = JSON.parse(m.data as string) as UiEvent;

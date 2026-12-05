@@ -1,3 +1,5 @@
+import { getToken } from "../firebase";
+
 export const API_BASE: string = (import.meta.env.VITE_API_BASE as string | undefined) ?? "http://localhost:8080";
 export const WS_BASE = API_BASE.replace(/^http/, "ws");
 
@@ -34,9 +36,14 @@ export interface StoredAlert {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = getToken();
+  const headers = new Headers(init?.headers);
+  headers.set("Content-Type", "application/json");
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+
   const response = await fetch(`${API_BASE}${path}`, {
     ...init,
-    headers: { "Content-Type": "application/json", ...init?.headers },
+    headers,
   });
   if (!response.ok) throw new Error(`${init?.method ?? "GET"} ${path} failed: ${response.status}`);
   return (await response.json()) as T;
