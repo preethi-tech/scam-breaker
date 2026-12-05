@@ -9,9 +9,12 @@ export interface Latency {
   voice_ms?: number; // decision -> Gemini's own voice, after the recorded warning
 }
 
+// audio/text: a scripted recording; mic: a live two-device call; solo_mic: one phone's mic; file: an upload.
+export type InputMode = "audio" | "text" | "mic" | "solo_mic" | "file";
+
 export type UiEvent =
   | { type: "room"; code: string }
-  | { type: "started"; session_id: string; scenario_id: string; backend: string; language: string; turns: number; input: "audio" | "text" | "mic" }
+  | { type: "started"; session_id: string; scenario_id: string; backend: string; language: string; turns: number; input: InputMode }
   | { type: "notice"; text: string; audio: boolean }
   | { type: "script_line"; n: number; of: number; speaker: "caller" | "user"; text: string }
   | { type: "risk"; score: number; level: RiskLevel; cues: string[]; cooldown: boolean }
@@ -37,13 +40,31 @@ export type CallerEvent =
   | { type: "ended" }
   | { type: "error"; message: string };
 
-export const CUE_LABELS: Record<string, string> = {
-  AUTHORITY_CLAIM: "Claims authority",
-  ARREST_THREAT: "Arrest threat",
-  SECRECY_DEMAND: "Demands secrecy",
-  DONT_HANG_UP: "Don't hang up",
-  MONEY_MOVEMENT: "Money transfer",
+/** What a detected cue means for the user. Built from the cue type only: no words from the call are shown. */
+export const CUE_INFO: Record<string, { label: string; advice: string }> = {
+  AUTHORITY_CLAIM: {
+    label: "Claims to be an official",
+    advice: "Police, CBI, courts and banks never settle a case or arrest anyone over a call.",
+  },
+  ARREST_THREAT: {
+    label: "Threatened arrest",
+    advice: "There is no such thing as a 'digital arrest'. No one can arrest you by phone.",
+  },
+  SECRECY_DEMAND: {
+    label: "Asked you to keep it secret",
+    advice: "Scammers keep you alone. Tell your family now.",
+  },
+  DONT_HANG_UP: {
+    label: "Told you not to hang up",
+    advice: "You can always hang up and call back on an official number.",
+  },
+  MONEY_MOVEMENT: {
+    label: "Asked for money or a code",
+    advice: "Never share an OTP or PIN, or move money, during a call.",
+  },
 };
+
+export const cueLabel = (cue: string): string => CUE_INFO[cue]?.label ?? cue;
 
 export function levelFor(score: number): RiskLevel {
   return score >= 75 ? "high" : score >= 40 ? "medium" : "low";

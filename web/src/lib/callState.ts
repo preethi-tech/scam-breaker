@@ -1,4 +1,7 @@
-import { levelFor, type Latency, type RiskLevel, type UiEvent } from "./events";
+import { levelFor, type InputMode, type Latency, type RiskLevel, type UiEvent } from "./events";
+
+/** Which tab started the test: the live two-device call, a recording, or the phone's own mic. */
+export type TestMode = "call" | "recording" | "mic";
 
 export interface AlertInfo {
   alertId: string;
@@ -8,20 +11,31 @@ export interface AlertInfo {
 }
 export interface ScriptLine {
   n: number;
+  of: number;
   speaker: "caller" | "user";
   text: string;
 }
+/** A moment the guardian flagged. `line` is the scripted test line, only for synthetic recordings. */
+export interface Flag {
+  seconds: number;
+  cue: string;
+  line: string | null;
+}
 export interface CallState {
   phase: "idle" | "connecting" | "running" | "ended";
+  mode: TestMode | null;
   sessionId: string | null;
   scenarioId: string | null;
   backend: string | null;
-  input: "audio" | "text" | "mic" | null;
+  input: InputMode | null;
   roomCode: string | null; // live call: the code the caller's device joins with
+  startedAt: number | null; // ms, when the call started on this device
   notice: string | null;
   score: number;
   level: RiskLevel;
   cues: string[];
+  latestCue: string | null;
+  flags: Flag[];
   cooldown: boolean;
   warning: boolean;
   intervening: boolean;
@@ -36,15 +50,19 @@ export interface CallState {
 
 export const initialState: CallState = {
   phase: "idle",
+  mode: null,
   sessionId: null,
   scenarioId: null,
   backend: null,
   input: null,
   roomCode: null,
+  startedAt: null,
   notice: null,
   score: 0,
   level: "low",
   cues: [],
+  latestCue: null,
+  flags: [],
   cooldown: false,
   warning: false,
   intervening: false,
@@ -57,43 +75,50 @@ export const initialState: CallState = {
   error: null,
 };
 
-export type Action = UiEvent | { type: "connecting"; sessionId: string; scenarioId: string; backend: string } | { type: "reset" };
+/** `at` is when this device received the event (ms); the reducer itself never reads the clock. */
+export type Action =
+  | (UiEvent & { at?: number })
+  | { type: "connecting"; mode: TestMode; sessionId: string; scenarioId: string; backend: string }
+  | { type: "reset" };
 
 function describe(e: UiEvent): string {
   switch (e.type) {
     case "room": return `live room ${e.code} open; waiting for the caller`;
-    case "started":
-      return e.input === "mic"
-        ? `live call started (${e.backend} guardian, ${e.language})`
-        : `call started (${e.backend} guardian, ${e.input} input, ${e.turns} turns)`;
-    case "notice": return `notice played to both legs${e.audio ? "" : " (text only, no fixture)"}`;
+    case "started": return `started (${e.backend} guardian, ${e.input} input, ${e.language})`;
+    case "notice": return `notice played${e.audio ? "" : " (text only, no recording)"}`;
     case "script_line": return `${e.speaker} line ${e.n}/${e.of}`;
     case "risk": return `risk ${e.score} (${e.level})${e.cooldown ? " cooldown" : ""}`;
     case "cue": return `cue ${e.cue_type} ${e.confidence}`;
     case "warning": return `silent warning at ${e.score}`;
     case "intervention": return `intervention ${e.state} (${e.language})`;
     case "alert": return `family alert sent; contacts: ${e.contacts.length}`;
-    case "ended": return `call ended: ${e.outcome}, max risk ${e.max_risk_score}, timing ${JSON.stringify(e.latency ?? {})}`;
+    case "ended": return `ended: ${e.outcome}, max risk ${e.max_risk_score}, timing ${JSON.stringify(e.latency ?? {})}`;
     case "closed": return `closed; caller leg received ${JSON.stringify(e.mock_caller_received)}`;
     case "error": return `error: ${e.message}`;
   }
 }
 
+function lastCallerLine(lines: ScriptLine[]): string | null {
+  for (let i = lines.length - 1; i >= 0; i--) if (lines[i].speaker === "caller") return lines[i].text;
+  return null;
+}
+
 export function reducer(state: CallState, action: Action): CallState {
   if (action.type === "reset") return initialState;
   if (action.type === "connecting") {
-    return { ...initialState, phase: "connecting", sessionId: action.sessionId, scenarioId: action.scenarioId, backend: action.backend };
+    const { mode, sessionId, scenarioId, backend } = action;
+    return { ...initialState, phase: "connecting", mode, sessionId, scenarioId, backend };
   }
   const next = { ...state, log: [...state.log, describe(action)] };
   switch (action.type) {
     case "room":
       return { ...next, roomCode: action.code };
     case "started":
-      return { ...next, phase: "running", input: action.input };
+      return { ...next, phase: "running", input: action.input, startedAt: action.at ?? null };
     case "notice":
       return { ...next, notice: action.text };
     case "script_line":
-      return { ...next, lines: [...state.lines, { n: action.n, speaker: action.speaker, text: action.text }] };
+      return { ...next, lines: [...state.lines, { n: action.n, of: action.of, speaker: action.speaker, text: action.text }] };
     case "risk": {
       // A reset starts the cooldown: the warning and the intervention are over, so the screen returns to calm.
       const stopped = action.cooldown && action.score === 0;
@@ -107,6 +132,12 @@ export function reducer(state: CallState, action: Action): CallState {
         warning: stopped ? false : state.warning,
         intervening: stopped ? false : state.intervening,
       };
+    }
+    case "cue": {
+      const seconds = action.at !== undefined && state.startedAt !== null ? (action.at - state.startedAt) / 1000 : 0;
+      const flag = { seconds, cue: action.cue_type, line: lastCallerLine(state.lines) };
+      const repeat = state.flags.some((f) => f.cue === flag.cue);
+      return { ...next, latestCue: action.cue_type, flags: repeat ? state.flags : [...state.flags, flag] };
     }
     case "warning":
       return { ...next, warning: true };
@@ -126,7 +157,5 @@ export function reducer(state: CallState, action: Action): CallState {
       return { ...next, phase: "ended" };
     case "error":
       return { ...next, error: action.message };
-    case "cue":
-      return next;
   }
 }

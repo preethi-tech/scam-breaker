@@ -31,7 +31,6 @@ NOTICE_TEXT = {
     "hi": "इस कॉल पर एआई स्कैम सुरक्षा चालू है।",
 }
 LIVE_TEXT_TURN_TIMEOUT = 40.0
-LIVE_AUDIO_TURN_TIMEOUT = 10.0  # with proactive audio the model may not answer at all, so do not wait long
 LIVE_QUIET_SECONDS = 4.0
 LIVE_MAX_SETTLE = 45.0
 
@@ -67,13 +66,18 @@ class UiChannel:
 
 
 class UiLeg:
-    """The user's leg: whatever the user would hear is forwarded to the UI."""
+    """The user's leg: whatever the user would hear is forwarded to the UI, except the kinds in `drop`.
 
-    def __init__(self, channel: UiChannel) -> None:
+    A single-device test drops CALLER_AUDIO: that audio came from this very device, so it is not sent back.
+    """
+
+    def __init__(self, channel: UiChannel, drop: frozenset[str] = frozenset()) -> None:
         self._channel = channel
+        self._drop = drop
 
     async def write(self, kind: str, pcm: bytes) -> None:
-        await self._channel.audio(kind, pcm)
+        if kind not in self._drop:
+            await self._channel.audio(kind, pcm)
 
 
 class CountingLeg(Leg, Protocol):
@@ -132,9 +136,10 @@ async def build_call(
     channel: UiChannel,
     caller_leg: CountingLeg,
     fixtures_dir: Path,
+    user_leg: UiLeg | None = None,
 ) -> ActiveCall:
     """Wire bridge, tools and guardian for one call, record the session and start the guardian."""
-    bridge = Bridge(session_id, caller_leg, UiLeg(channel))
+    bridge = Bridge(session_id, caller_leg, user_leg or UiLeg(channel))
     tools = SessionTools(session_id, user_id, scenario["language"], repo, channel.event, bridge, send_alert)
     whisper = read_fixture(fixtures_dir / f"intervention_{INTERVENTION_LANGUAGE[scenario['language']]}.pcm")
     guardian = create_backend(
@@ -148,7 +153,8 @@ async def build_call(
 
 
 async def announce(call: ActiveCall, input_mode: str) -> None:
-    """input_mode: audio (fixtures), text (injected lines) or mic (a live two-device call)."""
+    """input_mode: audio (fixtures), text (injected lines), mic (a live two-device call), solo_mic (one phone's
+    mic as the caller) or file (a recording decoded and streamed by the phone)."""
     await call.channel.event({
         "type": "started",
         "session_id": call.session_id,
@@ -193,7 +199,12 @@ async def play_notice(call: ActiveCall) -> None:
 
 
 async def run_scenario(call: ActiveCall, pace: float = 1.0, show_script: bool = True, realtime: bool = True) -> None:
-    """Feed every turn to the guardian. User speech never reaches the model."""
+    """Feed every turn to the guardian. User speech never reaches the model.
+
+    With recordings, Gemini hears the call in real time and nothing waits for it, as on a live call; only at the
+    end do we wait for its last reports. Injected text has no timing of its own, so each line waits for the
+    model's turn instead.
+    """
     await play_notice(call)
     turns = call.scenario["turns"]
     live = isinstance(call.guardian, GeminiLiveBackend)
@@ -213,11 +224,12 @@ async def run_scenario(call: ActiveCall, pace: float = 1.0, show_script: bool = 
             await stream_pcm(call.bridge.caller_audio, pcm + TRAILING_SILENCE, realtime)
         elif live:
             await call.guardian.send_caller_text(turn["text"])
-        if live:
-            await call.guardian.wait_turn_complete(LIVE_AUDIO_TURN_TIMEOUT if pcm else LIVE_TEXT_TURN_TIMEOUT)
+            await call.guardian.wait_turn_complete(LIVE_TEXT_TURN_TIMEOUT)
             await wait_for_cues_to_settle(call.tools)
-        else:
+        if not live:
             await call.guardian.end_caller_turn()  # the scripted backend reports this turn's labelled cues
+    if live and not call.hangup_requested.is_set():
+        await wait_for_cues_to_settle(call.tools)  # the last sentence's reports arrive after its audio ends
 
 
 async def finish_call(call: ActiveCall) -> None:

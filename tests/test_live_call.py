@@ -7,7 +7,14 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from server.bridge import CALLER_AUDIO, NOTICE, USER_AUDIO, WHISPER
-from server.live_call import LiveCallerLeg, caller_view, notice_when_ready, start_live_call, watch_live_call
+from server.live_call import (
+    LiveCallerLeg,
+    caller_view,
+    notice_when_ready,
+    start_live_call,
+    start_solo_call,
+    watch_live_call,
+)
 from server.main import create_app
 from server.mock_call_streamer import FRAME_TAGS, UiChannel, finish_call
 from server.repository import InMemoryRepository
@@ -204,3 +211,52 @@ def test_live_caller_needs_sign_in_when_auth_is_on(tmp_path):
         with pytest.raises(WebSocketDisconnect) as closed:
             caller.receive_json()
         assert closed.value.code == 4401
+
+
+# ---- one-device tests: live mic, or a recording the phone decodes and streams ----
+
+async def test_one_device_audio_reaches_the_guardian_and_is_never_echoed_back(tmp_path):
+    channel = UiChannel()
+    call = await start_solo_call("solo1", "mic", "en", "scripted", "u1", InMemoryRepository(), channel, tmp_path)
+    heard: list[bytes] = []
+    original = call.guardian.send_caller_audio
+
+    async def record(pcm: bytes) -> None:
+        heard.append(pcm)
+        await original(pcm)
+
+    call.guardian.send_caller_audio = record  # type: ignore[method-assign]
+    started = next(e for e in drain(channel.queue) if isinstance(e, dict) and e["type"] == "started")
+    assert started["input"] == "solo_mic"
+    await call.bridge.caller_audio(CALLER_PCM)
+    assert heard == [CALLER_PCM], "Gemini hears the phone's own mic as the caller"
+    for cue, confidence in ESCALATE:
+        await call.tools.log_cue(cue, confidence)
+    to_user = drain(channel.queue)
+    assert not frames(to_user, CALLER_AUDIO), "the phone never gets its own audio back"
+    assert frames(to_user, WHISPER), "but it does get the warning"
+
+
+def test_one_device_mic_test_over_the_socket(client):
+    with client.websocket_connect("/ws/ui/solo2?solo=mic&backend=scripted&language=ta") as phone:
+        started = next_json(phone)
+        assert (started["type"], started["input"], started["language"]) == ("started", "solo_mic", "ta")
+        phone.send_bytes(CALLER_PCM)
+        phone.send_json({"type": "hangup"})
+        kinds = []
+        while (event := next_json(phone))["type"] != "closed":
+            kinds.append(event["type"])
+        assert "ended" in kinds
+
+
+def test_an_uploaded_recording_is_reported_as_a_file(client):
+    with client.websocket_connect("/ws/ui/solo3?solo=file&backend=scripted") as phone:
+        assert next_json(phone)["input"] == "file"
+        phone.send_json({"type": "hangup"})
+
+
+def test_one_device_mode_rejects_unknown_sources_and_mixing_with_a_room(client):
+    with client.websocket_connect("/ws/ui/solo4?solo=camera") as phone:
+        assert next_json(phone)["type"] == "error"
+    with client.websocket_connect("/ws/ui/solo5?solo=mic&live=1") as phone:
+        assert next_json(phone)["type"] == "error"

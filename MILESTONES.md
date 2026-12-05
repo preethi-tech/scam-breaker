@@ -394,6 +394,28 @@ The script itself reaches the decisive "keep this secret" sentence at 17.8 s, so
 
 ---
 
+## Phone UI and three ways to test (5 Dec)
+
+The web app is now a dark, phone-first screen with three tabs, following the user's reference image. Decisions made with the user:
+cue cards instead of a transcript (the deck promises no transcript); in Mic mode the warning is shown, vibrates and is spoken, with
+the mic paused while it plays; the Recording tab plays the 20 synthetic calls or an uploaded file decoded on the phone (5 min
+max, never uploaded); Family alert, Privacy and the 1930 report open from an after-call summary and the header menu; Mute, End call
+and Not a scam on the call screen (a web page cannot switch earpiece and speaker); developer controls hidden behind a menu toggle.
+
+| Tab | What it does | Backend |
+|---|---|---|
+| Call | Protect my call (room code) or Join as caller | `/ws/ui?live=1`, `/ws/live-caller/{code}` |
+| Recording | A synthetic test call streamed by the server, or the user's own file streamed by the phone | `/ws/mock-call`, `/ws/ui?solo=file` |
+| Mic | This phone's mic plays the caller; no second device | `/ws/ui?solo=mic` |
+
+One-device ("solo") tests: the device's audio goes to the guardian as caller audio and is never echoed back (`UiLeg(drop={CALLER_AUDIO})`); the notice and warning still reach it.
+
+**Found while testing the new UI:** recordings with Gemini took about 80 s for a 35 s call, because the mock streamer waited for each Gemini turn plus 4 quiet seconds after every line. Recordings now stream in real time like a live call, with one wait at the end: 47 s. A flagged moment shows the scripted line that was playing when the sign was reported, labelled as such, because Gemini sometimes reports a sign a line or two later.
+
+**Verified** in headless Edge at phone size (412 x 915) against a local backend and real Gemini: every screen rendered; the scripted CBI call warned, intervened and produced the summary with timing; the Mic tab, fed the recorded scam caller through Edge's fake microphone, warned and intervened (first sign 5.2 s, decision 16.4 s after the voice started, recorded warning 0 s and Gemini's voice 0.5 s after the decision). Not verified: a real phone, uploads of real m4a/mp3 files, and the vibration.
+
+---
+
 ## M7: Infra and deploy files
 
 **Status: not started.** Deploy is run by the user after approval.

@@ -18,6 +18,12 @@ export class FramePlayer {
   private nextTime = 0;
   bytes = { caller: 0, whisper: 0 };
   dropped = 0;
+  private speakingUntil = 0; // when the last scheduled notice or warning finishes
+
+  /** True while a notice or warning is playing, plus a short tail for the speaker's echo to die away. */
+  isSpeaking(): boolean {
+    return this.ctx.currentTime < this.speakingUntil + 0.4;
+  }
 
   /** Resolves once the browser lets this player make sound. */
   async resume(): Promise<void> {
@@ -44,6 +50,7 @@ export class FramePlayer {
     this.nextTime = Math.max(this.nextTime, this.ctx.currentTime + 0.05);
     source.start(this.nextTime);
     this.nextTime += buffer.duration;
+    if (tag === FRAME_WHISPER || tag === FRAME_NOTICE) this.speakingUntil = this.nextTime;
     if (tag === FRAME_WHISPER) this.bytes.whisper += frame.byteLength - 1;
     else this.bytes.caller += frame.byteLength - 1;
   }

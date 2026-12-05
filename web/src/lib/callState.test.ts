@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { initialState, reducer, type CallState } from "./callState";
+import { initialState, reducer, type Action, type CallState } from "./callState";
 import { levelFor, type UiEvent } from "./events";
 
-const run = (events: UiEvent[], from: CallState = initialState) => events.reduce(reducer, from);
+const run = (events: Action[], from: CallState = initialState) => events.reduce(reducer, from);
 const risk = (score: number, cooldown = false): UiEvent => ({ type: "risk", score, level: levelFor(score), cues: [], cooldown });
 
 describe("risk level colours match the server thresholds", () => {
@@ -22,7 +22,7 @@ describe("call state", () => {
 
   it("shows the live room code until the caller joins", () => {
     const waiting = reducer(
-      reducer(initialState, { type: "connecting", sessionId: "s", scenarioId: "live", backend: "gemini" }),
+      reducer(initialState, { type: "connecting", mode: "call", sessionId: "s", scenarioId: "live", backend: "gemini" }),
       { type: "room", code: "123456" },
     );
     expect([waiting.phase, waiting.roomCode]).toEqual(["connecting", "123456"]);
@@ -54,9 +54,34 @@ describe("call state", () => {
 
   it("starts clean for each new call", () => {
     const old = run([risk(80), { type: "warning", score: 80 }]);
-    const fresh = reducer(old, { type: "connecting", sessionId: "s2", scenarioId: "x", backend: "scripted" });
+    const fresh = reducer(old, { type: "connecting", mode: "recording", sessionId: "s2", scenarioId: "x", backend: "scripted" });
     expect(fresh.score).toBe(0);
     expect(fresh.warning).toBe(false);
     expect(fresh.phase).toBe("connecting");
+  });
+});
+
+describe("flagged moments", () => {
+  it("records when each kind of sign was first heard, with the scripted line when there is one", () => {
+    const start = reducer(initialState, { type: "connecting", mode: "recording", sessionId: "s", scenarioId: "x", backend: "scripted" });
+    const state = run(
+      [
+        { type: "started", session_id: "s", scenario_id: "x", backend: "scripted", language: "en", turns: 4, input: "audio", at: 1_000 },
+        { type: "script_line", n: 1, of: 4, speaker: "caller", text: "This is CBI." },
+        { type: "cue", cue_type: "AUTHORITY_CLAIM", confidence: 0.9, at: 4_500 },
+        { type: "cue", cue_type: "AUTHORITY_CLAIM", confidence: 0.9, at: 6_000 },
+      ],
+      start,
+    );
+    expect(state.flags).toEqual([{ seconds: 3.5, cue: "AUTHORITY_CLAIM", line: "This is CBI." }]);
+    expect(state.latestCue).toBe("AUTHORITY_CLAIM");
+  });
+
+  it("has no line for live audio, where no words are ever shown", () => {
+    const state = run([
+      { type: "started", session_id: "s", scenario_id: "mic", backend: "gemini", language: "en", turns: 0, input: "solo_mic", at: 0 },
+      { type: "cue", cue_type: "MONEY_MOVEMENT", confidence: 0.8, at: 2_000 },
+    ]);
+    expect(state.flags[0].line).toBeNull();
   });
 });

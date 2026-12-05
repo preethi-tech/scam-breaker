@@ -1,14 +1,16 @@
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { WS_BASE } from "./api";
 import { FramePlayer } from "./audio";
-import { initialState, reducer, type Action } from "./callState";
+import { initialState, reducer, type TestMode } from "./callState";
 import type { UiEvent } from "./events";
+import { RecordingStreamer, type Recording } from "./file";
 import { MicStreamer } from "./mic";
 import { getToken } from "../firebase";
 
 export type Backend = "scripted" | "gemini";
 export type LiveLanguage = "en" | "hi" | "ta";
 export const WS_UNAUTHORIZED = 4401; // close code the backend uses when the sign-in token is missing or invalid
+const SETTLE_AFTER_RECORDING_MS = 6000; // Gemini reports the last cues a few seconds after the audio ends
 
 /** Adds the sign-in token: browsers cannot set headers on a WebSocket, so it goes in the query. */
 export function wsUrl(path: string, params: Record<string, string> = {}): string {
@@ -17,96 +19,167 @@ export function wsUrl(path: string, params: Record<string, string> = {}): string
   return `${WS_BASE}${path}${query ? `?${query}` : ""}`;
 }
 
+/** Mean loudness of a PCM chunk, 0 to 1, for the "listening" meter. */
+function loudness(pcm: ArrayBuffer): number {
+  const samples = new Int16Array(pcm);
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) sum += Math.abs(samples[i]);
+  return samples.length ? Math.min(1, (sum / samples.length / 32768) * 8) : 0;
+}
+
 /**
- * Owns the protected user's side of a call.
- * Mock call: the UI socket (events and audio) plus the mock-call socket (runs the scenario).
- * Live call: the UI socket alone, which also carries the user's microphone to the caller's device.
+ * Owns the protected user's side of every test:
+ * - recording: a scripted call streamed by the server (mock-call socket), or an upload this phone streams
+ * - call: a live two-device call; this phone's mic goes to the other person
+ * - mic: this phone's own mic plays the caller
  */
 export function useCall() {
-  const [state, dispatch] = useReducer(reducer, initialState);
+  const [state, dispatchRaw] = useReducer(reducer, initialState);
+  const [muted, setMutedState] = useState(false);
+  const [level, setLevel] = useState(0);
+  const [position, setPosition] = useState(0);
   const ui = useRef<WebSocket | null>(null);
   const call = useRef<WebSocket | null>(null);
   const player = useRef<FramePlayer | null>(null);
   const mic = useRef<MicStreamer | null>(null);
+  const recording = useRef<RecordingStreamer | null>(null);
+  const timers = useRef<number[]>([]);
+  const mutedRef = useRef(false);
 
   const teardown = useCallback(() => {
     ui.current?.close();
     call.current?.close();
     player.current?.close();
     mic.current?.stop();
-    ui.current = call.current = player.current = mic.current = null;
+    recording.current?.stop();
+    timers.current.forEach((t) => window.clearInterval(t));
+    ui.current = call.current = player.current = mic.current = recording.current = null;
+    timers.current = [];
+    mutedRef.current = false;
+    setMutedState(false);
+    setLevel(0);
+    setPosition(0);
   }, []);
 
   useEffect(() => teardown, [teardown]);
 
+  const onEvent = useCallback((event: UiEvent) => {
+    dispatchRaw({ ...event, at: Date.now() });
+    if (event.type === "warning") navigator.vibrate?.(200);
+    if (event.type === "intervention") {
+      navigator.vibrate?.([300, 120, 300]);
+      recording.current?.setHeld(true); // the recording plays the caller: on hold, like a real call
+    }
+    if (event.type === "risk" && event.cooldown && event.score === 0) recording.current?.setHeld(false);
+  }, []);
+
   const openUi = useCallback(
-    (sessionId: string, params: Record<string, string>, action: Action) => {
+    (mode: TestMode, scenarioId: string, backend: string, params: Record<string, string>) => {
       teardown();
-      dispatch(action);
+      const sessionId = crypto.randomUUID().replaceAll("-", "");
+      dispatchRaw({ type: "connecting", mode, sessionId, scenarioId, backend });
       player.current = new FramePlayer(); // created inside the click so the browser allows audio
       const socket = new WebSocket(wsUrl(`/ws/ui/${sessionId}`, params));
       socket.binaryType = "arraybuffer";
       socket.onmessage = (message) => {
-        if (typeof message.data === "string") dispatch(JSON.parse(message.data) as UiEvent);
+        if (typeof message.data === "string") onEvent(JSON.parse(message.data) as UiEvent);
         else player.current?.play(message.data as ArrayBuffer);
       };
-      socket.onerror = () => dispatch({ type: "error", message: "cannot reach the backend; is it running?" });
+      socket.onerror = () => dispatchRaw({ type: "error", message: "cannot reach the backend; is it running?" });
       socket.onclose = (event) => {
         mic.current?.stop();
-        if (event.code === WS_UNAUTHORIZED) dispatch({ type: "error", message: "the backend rejected the sign-in" });
+        recording.current?.stop();
+        recording.current = null;
+        if (event.code === WS_UNAUTHORIZED) dispatchRaw({ type: "error", message: "the backend rejected the sign-in" });
       };
       ui.current = socket;
-      return socket;
+      return { socket, sessionId };
     },
-    [teardown],
+    [teardown, onEvent],
   );
 
-  const start = useCallback(
+  /** Streams this phone's mic on the UI socket. In mic mode it pauses while the phone itself is speaking. */
+  const streamMic = useCallback((pauseWhileSpeaking: boolean) => {
+    const streamer = new MicStreamer();
+    mic.current = streamer;
+    streamer
+      .start((pcm) => {
+        setLevel(mutedRef.current ? 0 : loudness(pcm));
+        if (mutedRef.current || ui.current?.readyState !== WebSocket.OPEN) return;
+        if (pauseWhileSpeaking && player.current?.isSpeaking()) return; // never let Gemini hear its own warning
+        ui.current.send(pcm);
+      })
+      .then(() => player.current?.resume())
+      .catch((error: unknown) => {
+        ui.current?.close();
+        dispatchRaw({ type: "error", message: `microphone unavailable: ${error instanceof Error ? error.message : String(error)}` });
+      });
+  }, []);
+
+  const startScenario = useCallback(
     (scenarioId: string, backend: Backend, pace: number) => {
-      const sessionId = crypto.randomUUID().replaceAll("-", "");
-      const socket = openUi(sessionId, {}, { type: "connecting", sessionId, scenarioId, backend });
+      const { socket, sessionId } = openUi("recording", scenarioId, backend, {});
       socket.onopen = () => {
-        const params = { session_id: sessionId, backend, pace: String(pace) };
-        call.current = new WebSocket(wsUrl(`/ws/mock-call/${scenarioId}`, params));
+        call.current = new WebSocket(wsUrl(`/ws/mock-call/${scenarioId}`, { session_id: sessionId, backend, pace: String(pace) }));
         call.current.onmessage = (m) => {
           const event = JSON.parse(m.data as string) as UiEvent;
-          if (event.type === "error") dispatch(event);
+          if (event.type === "error") dispatchRaw(event);
         };
       };
     },
     [openUi],
   );
 
-  const startLive = useCallback(
-    (language: LiveLanguage) => {
-      const sessionId = crypto.randomUUID().replaceAll("-", "");
-      const streamer = new MicStreamer();
-      const micReady = streamer.start((pcm) => {
-        if (ui.current?.readyState === WebSocket.OPEN) ui.current.send(pcm);
-      });
-      const socket = openUi(sessionId, { live: "1", language, backend: "gemini" }, {
-        type: "connecting",
-        sessionId,
-        scenarioId: "live",
-        backend: "gemini",
-      });
-      mic.current = streamer;
-      micReady.then(() => player.current?.resume()).catch((error: unknown) => {
-        socket.close();
-        dispatch({ type: "error", message: `microphone unavailable: ${error instanceof Error ? error.message : String(error)}` });
+  const startRecording = useCallback(
+    (file: Recording, language: LiveLanguage, backend: Backend) => {
+      const { socket } = openUi("recording", file.name, backend, { solo: "file", language, backend });
+      const streamer = new RecordingStreamer(file); // created inside the click
+      recording.current = streamer;
+      socket.addEventListener("open", () => {
+        const send = (pcm: ArrayBuffer) => {
+          if (socket.readyState === WebSocket.OPEN) socket.send(pcm);
+        };
+        const hangUp = () => {
+          if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "hangup" }));
+        };
+        void streamer.start(send, () => timers.current.push(window.setTimeout(hangUp, SETTLE_AFTER_RECORDING_MS)));
+        timers.current.push(window.setInterval(() => setPosition(recording.current?.position() ?? 0), 250));
       });
     },
     [openUi],
   );
 
+  const startLive = useCallback(
+    (language: LiveLanguage, backend: Backend) => {
+      openUi("call", "live", backend, { live: "1", language, backend });
+      streamMic(false);
+    },
+    [openUi, streamMic],
+  );
+
+  const startMic = useCallback(
+    (language: LiveLanguage, backend: Backend) => {
+      openUi("mic", "mic", backend, { solo: "mic", language, backend });
+      streamMic(true);
+    },
+    [openUi, streamMic],
+  );
+
   const send = useCallback((type: "stop" | "not_a_scam" | "hangup") => {
-    ui.current?.send(JSON.stringify({ type }));
+    if (ui.current?.readyState === WebSocket.OPEN) ui.current.send(JSON.stringify({ type }));
+  }, []);
+
+  const setMuted = useCallback((value: boolean) => {
+    mutedRef.current = value;
+    setMutedState(value);
   }, []);
 
   const reset = useCallback(() => {
     teardown();
-    dispatch({ type: "reset" });
+    dispatchRaw({ type: "reset" });
   }, [teardown]);
 
-  return { state, start, startLive, send, reset };
+  return { state, muted, level, position, startScenario, startRecording, startLive, startMic, send, setMuted, reset };
 }
+
+export type CallControls = ReturnType<typeof useCall>;

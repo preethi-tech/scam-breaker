@@ -12,17 +12,21 @@ import contextlib
 from pathlib import Path
 from typing import Any
 
+from server.bridge import CALLER_AUDIO
 from server.mock_call_streamer import (
     FIXTURES_DIR,
     FRAME_TAGS,
     ActiveCall,
+    MockCallerLeg,
     UiChannel,
+    UiLeg,
     announce,
     build_call,
     play_notice,
 )
 from server.repository import Repository
 
+SOLO_SOURCES = {"mic": "solo_mic", "file": "file"}  # ?solo=... -> the "input" reported in the started event
 LIVE_MAX_SECONDS = 600.0  # cost guard: Gemini Live bills by the minute, so a forgotten call ends itself
 TICK_SECONDS = 1.0
 READY_TIMEOUT = 8.0
@@ -78,6 +82,31 @@ async def start_live_call(
 
     channel.listeners.append(mirror)
     await announce(call, "mic")
+    return call
+
+
+async def start_solo_call(
+    session_id: str,
+    source: str,
+    language: str,
+    backend_name: str,
+    user_id: str,
+    repo: Repository,
+    channel: UiChannel,
+    fixtures_dir: Path = FIXTURES_DIR,
+) -> ActiveCall:
+    """One device is both ends: its audio (live mic, or a recording it decodes and streams) is the caller.
+
+    The guardian hears it exactly as it hears a caller. Nothing is echoed back to the device, which still
+    gets the notice and the whisper. There is no other person, so the caller leg is a byte counter.
+    """
+    scenario = {"id": source, "language": language, "turns": []}
+    user_leg = UiLeg(channel, drop=frozenset({CALLER_AUDIO}))
+    call = await build_call(
+        session_id, scenario, backend_name, user_id, repo, channel, MockCallerLeg(), fixtures_dir, user_leg
+    )
+    await announce(call, SOLO_SOURCES[source])
+    await play_notice(call)
     return call
 
 

@@ -4,6 +4,8 @@ WebSockets (sign-in token as ?token=..., because browsers cannot set headers on 
   /ws/ui/{session_id}               events (JSON) and audio (binary: tag byte + PCM) to the app;
                                     receives {type: stop | not_a_scam | hangup}. With ?live=1 it also opens a
                                     live room (event {type: room, code}) and receives the user's mic as PCM.
+                                    With ?solo=mic|file it starts a one-device test at once: the PCM it
+                                    receives (live mic or a decoded recording) is treated as the caller.
   /ws/mock-call/{scenario_id}       starts a mock call and runs it to the end; query: session_id, backend,
                                     pace, show_script, realtime
   /ws/live-caller/{code}            the caller's device in a live two-device call: sends mic PCM, {type: ready}
@@ -33,7 +35,14 @@ from pydantic import BaseModel
 from server import logging_filter, mock_bank_api
 from server.config import settings
 from server.guardian_agent import INTERVENTION_LANGUAGE, warm_up
-from server.live_call import LiveCallerLeg, notice_when_ready, start_live_call, watch_live_call
+from server.live_call import (
+    SOLO_SOURCES,
+    LiveCallerLeg,
+    notice_when_ready,
+    start_live_call,
+    start_solo_call,
+    watch_live_call,
+)
 from server.mock_call_streamer import FIXTURES_DIR, ActiveCall, UiChannel, finish_call, run_scenario, start_call
 from server.repository import Repository, create_repository
 from server.scenarios import SCENARIOS, scenario_summary
@@ -222,6 +231,7 @@ def create_app(
         session_id: str,
         token: str | None = None,
         live: bool = False,
+        solo: str | None = None,
         language: str = "en",
         backend: str = "gemini",
     ) -> None:
@@ -232,12 +242,29 @@ def create_app(
         if channel is None:
             await ws.close(code=WS_UNAUTHORIZED, reason="not your session")
             return
-        if live:
-            if language not in INTERVENTION_LANGUAGE or backend not in BACKENDS or session_id in calls:
-                await ws.send_json({"type": "error", "message": "unknown language or backend, or session in use"})
+        solo_call: ActiveCall | None = None
+        if live or solo is not None:
+            if (
+                language not in INTERVENTION_LANGUAGE
+                or backend not in BACKENDS
+                or session_id in calls
+                or (solo is not None and (live or solo not in SOLO_SOURCES))
+            ):
+                await ws.send_json({"type": "error", "message": "unknown language, backend or mode, or session in use"})
                 await ws.close()
                 channels.pop(session_id, None)
                 return
+        if solo is not None:
+            try:
+                solo_call = await start_solo_call(session_id, solo, language, backend, uid, repo, channel, fixtures_dir)
+            except Exception as exc:  # the class name only, as everywhere else
+                log.error("solo call start failed session=%s error=%s", session_id, type(exc).__name__)
+                await ws.send_json({"type": "error", "message": f"the guardian could not start ({type(exc).__name__})"})
+                await ws.close()
+                channels.pop(session_id, None)
+                return
+            calls[session_id] = solo_call
+        if live:
             code = new_room_code()
             rooms[code] = (session_id, language, backend)
             await ws.send_json({"type": "room", "code": code})
@@ -256,17 +283,26 @@ def create_app(
                 call = calls.get(session_id)
                 if call is None or call.finished or call.tools.user_id != uid:
                     continue
-                if pcm is not None:
+                if pcm is not None and solo_call is not None:
+                    await call.bridge.caller_audio(pcm)  # one-device test: this audio plays the caller
+                elif pcm is not None:
                     await call.bridge.user_audio(pcm)  # to the caller only; never to the guardian
                 elif kind in ("stop", "not_a_scam"):
                     await call.tools.user_stop()
                 elif kind == "hangup":
                     call.hangup_requested.set()
 
-        tasks = [asyncio.create_task(pump()), asyncio.create_task(listen())]
+        sender = asyncio.create_task(pump())
+        tasks = [sender, asyncio.create_task(listen())]
+        if solo_call is not None:
+            tasks.append(asyncio.create_task(watch_live_call(solo_call)))
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:
+            if solo_call is not None:  # nobody else ends a one-device test
+                await finish_call(solo_call)
+                with contextlib.suppress(Exception):
+                    await asyncio.wait_for(asyncio.shield(sender), 2.0)  # deliver "ended" and "closed"
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
