@@ -1,0 +1,547 @@
+# ScamBreaker: detailed milestones
+
+Source of truth: `ScamBreaker_Claude_Code_Build_Prompt.md` (the spec) and `ScamBreaker_GCP_Firebase_Setup.md` (the cloud setup).
+This file expands the spec's milestone table into deliverables, file-level tasks, tests, and acceptance checks.
+
+Project: `hackathon-prototype-516715` · Region: `asia-south1` (Cloud Run, Firestore) · Vertex AI Live location: `us-central1` first, then `asia-south1` · Deadline: 6 Dec 2026.
+
+---
+
+## Status
+
+| # | Milestone | Status | Commit |
+|---|---|---|---|
+| M0 | Scaffold, config, pinned deps, `check_gcp.py` | Done. Cloud checks blocked on ADC. | `d617e2f` |
+| M1 | Risk engine and 20 labelled dialogues | Done. 13 tests green. | `4f35485` |
+| M2 | Bridge, audio gate, whisper routing, tools, in-memory repository, ScriptedBackend | Done. 32 tests green. | see git log |
+| M3 | Guardian backend: Gemini Live via ADK (scripted part done in M2) | Next. Blocked on ADC. | |
+| M4 | Mock call streamer and fixtures | Not started | |
+| M5 | FastAPI app, Firestore repository, mock bank, REST, emulator tests | Not started | |
+| M6 | React web app, four screens | Not started | |
+| M7 | Infra and deploy files (deploy run by the user) | Not started | |
+| M8 | Zero-storage proof, privacy and demo docs | Not started | |
+
+---
+
+## Decisions already made
+
+| Topic | Decision | Source |
+|---|---|---|
+| Order of work | Gemini Live proven early: M0 smoke test, M1, thin M2, then M3 Gemini. Rest of M2, then M4–M8. | User answer |
+| Offline fallback | If Gemini is unreachable, report the exact error and continue on `ScriptedBackend`. | Plan |
+| Caller audio in the web app | Played to the user, muted during a hold, with the whisper played over it. Frames have their own tag on the UI WebSocket. This goes beyond the spec's "whisper only" wording. | User answer |
+| Profile | `GET/PUT /api/me/profile` (name, phone, city) in `users`. `draft_report` pre-fills from it. | User answer |
+| Scenario schema | `turns[]`, each caller turn carrying its own cues. `tests/conftest.py` flattens them. | Plan, done in M1 |
+| Cooldown | Cues are still recorded during the 3-minute cooldown but cause no decision until it ends. | Spec and existing test |
+| Customs-parcel rule | Two categories at 55 warn; speech needs 75 or more. | Spec, asserted by tests |
+| Family alert button | Labelled with the contact's name, not "Call him". | Plan |
+| Git identity | Commits use the user's name and account email passed per command; global git config is untouched. | Session |
+
+## Open questions (must be answered before the milestone named)
+
+1. **Bank fraud-desk false positive (before M3).** A real bank fraud call with an AUTHORITY_CLAIM and a MONEY_MOVEMENT scores 55, which only warns. Add a `stay on the line` remark and it scores 75 with three categories, so it would speak. The spec's guidance says a coercion or secrecy cue should be present too, but the rules don't enforce that. Should speech also require ARREST_THREAT or SECRECY_DEMAND? (Default: keep the rules as written, and make sure no genuine dialogue hits this case.)
+2. **Live model name (before M3).** `gemini-3.8-live` is the spec's default. It has not been checked against the Vertex AI model garden for this project. The name stays in config, so changing it is one edit.
+3. **Google Cloud access (before M3).** ADC must be set up and the APIs enabled. See "Environment" below.
+
+---
+
+## Environment and pins (verified at M0)
+
+Python 3.11.9 venv at `.venv/` (use `.\.venv\Scripts\python.exe`, not the system `python`; Python 3.12 also exists on PATH).
+
+| Package | Pin | Note |
+|---|---|---|
+| google-adk | 2.16.0 | Verify `Runner.run_live` and `LiveRequestQueue` signatures in the docs before M3 |
+| google-genai | 3.7.0 | `client.aio.live.connect(model, config)` verified; `send_client_content`, `send_realtime_input`, `receive` verified |
+| google-cloud-firestore | 2.34.2 | Async client |
+| google-cloud-texttospeech | 2.38.0 | M4 only |
+| firebase-admin | 7.8.0 | M5 |
+| fastapi | 0.165.1 | M2 onward |
+| uvicorn[standard] | 0.55.0 | |
+| pydantic | 2.14.4 | |
+| httpx | 0.28.1 | Used by tests and the bank client |
+| python-dotenv | 1.2.4 | |
+| pytest / pytest-asyncio / ruff | 9.2.0 / 1.5.0 / 0.17.6 | Dev only (`requirements-dev.txt`) |
+
+Other tools installed and verified: Node.js (`C:\Program Files\nodejs`), Java 17 (`jdk-17.0.21`), firebase-tools (npm global). Docker is not installed, so the M7 image build is skipped unless Docker is installed.
+
+---
+
+## Global rules (apply to every milestone)
+
+1. **Verify APIs before coding.** Check each library call against installed docs or source (`inspect.signature`), not memory. Use `pip show` to confirm versions.
+2. **Model name comes from the environment.** `GEMINI_LIVE_MODEL`, default `gemini-3.8-live`. Never hard-coded.
+3. **No secrets or key files.** ADC only. `.env` and `web/.env.local` are git-ignored. `.env.example` has placeholders only.
+4. **Cloud actions need approval.** Read-only `gcloud` and `firebase` commands are allowed. Anything that creates, changes, deploys or deletes cloud resources is shown to the user first and run only after they approve.
+5. **Tests never need the cloud by default.** Cloud tests carry `@pytest.mark.cloud` and run only with `-m cloud`.
+6. **Metrics are a no-op.** `server/metrics.py` records monotonic timestamps in memory at audio in, cue received, decision made and intervention first byte. Latency optimisation is out of scope.
+7. **Code quality.** Python 3.11, type hints, `ruff check .` clean, no dead code.
+8. **Commit after each green milestone** with a message naming the milestone, plus the 3-line status (done, risks, next).
+
+---
+
+## M0: Scaffold, config, check_gcp.py
+
+**Status: done (`d617e2f`).**
+
+**Delivered**
+- Starter files moved to the repo root: `server/risk_engine.py`, `tests/test_risk_engine.py`, `tests/scenarios.json`.
+- `server/config.py`: `Settings` dataclass read from the environment. Covers project, location, live model, guardian backend, repository, retention days, auth flag, and the risk thresholds (`RISK_MEDIUM_THRESHOLD`, `RISK_HIGH_THRESHOLD`, `RISK_MIN_CONFIDENCE`, `RISK_COOLDOWN_SECONDS`).
+- `.gitignore`, `.env.example`, `requirements.txt`, `requirements-dev.txt`, `pyproject.toml` (ruff rules, pytest markers, `cloud` excluded by default).
+- `scripts/check_gcp.py`: three checks, each printing PASS or FAIL with the exact exception.
+  - `adc`: `google.auth.default()` and a project is resolvable.
+  - `firestore`: write, read and delete one `_healthcheck` document with an `expireAt` field.
+  - `live`: opens a Live session and sends one text turn. Passes only if audio bytes come back.
+
+**Verified:** `check_gcp.py` runs and reports `DefaultCredentialsError` for all three checks, which is the expected blocker. 12 tests green at this point.
+
+**Acceptance (spec):** `python scripts/check_gcp.py` passes or reports the exact blocker. **Met** (reports blocker).
+
+**Still to do for a full pass:** ADC login, enabling APIs, creating the Firestore database, and choosing a working Live location. Run `check_gcp.py` again after each change.
+
+---
+
+## M1: Risk engine and 20 labelled dialogues
+
+**Status: done (`4f35485`).**
+
+**Delivered**
+- `server/risk_engine.py`
+  - `CUE_WEIGHTS` (AUTHORITY 25, ARREST 30, SECRECY 35, DONT_HANG_UP 20, MONEY 30), `CUE_TYPES`.
+  - `RiskEngine(session_id, clock, ...)`: thresholds and cooldown taken from `settings`, injectable clock.
+  - Score counts each category once, capped at 100. Cues under the minimum confidence are dropped. Unknown cue types raise `ValueError`.
+  - `decide()`: cooldown returns none. Score ≥ high and ≥ 2 categories returns speak. Score ≥ medium returns warn. Otherwise none.
+  - `reset()`: clears cues and starts the cooldown; returns the score (0).
+- `tests/scenarios.json`: 20 dialogues. 10 genuine (bank fraud desk, courier OTP, hospital deposit, police lost phone, insurance renewal, KYC reminder, electricity bill, relative asking for money, utility technician, debt collection). 10 scams (CBI digital arrest, customs parcel, TRAI SIM block, fake police video call, RBI escrow, and variants in Hindi, Tamil and Hinglish). Each turn has `speaker`, `text` and `cues`.
+- `tests/conftest.py`: `SCENARIOS`, `FakeClock`, `flatten_cues()`, `scenario(id)`.
+- `tests/test_risk_engine.py`: 13 tests.
+  - Hard negatives never speak.
+  - Digital arrest reaches 100 and speaks.
+  - Customs parcel: two categories at 55 warn; MONEY_MOVEMENT pushes it to speak.
+  - A single category never speaks, even when repeated.
+  - Low-confidence cues are ignored.
+  - Stop resets score and cues.
+  - Cooldown suppresses speech for 180 seconds.
+  - Scenario schema is well formed; user-leg turns carry no cues.
+  - Batch metrics: prints a per-language table; asserts spoken FP = 0 and recall ≥ 0.95.
+
+**Verified results**
+
+| Language | Genuine | Spoken FP | Scams | Recall |
+|---|---|---|---|---|
+| en | 3 | 0 | 3 | 1.00 |
+| hi | 3 | 0 | 3 | 1.00 |
+| hinglish | 2 | 0 | 2 | 1.00 |
+| ta | 2 | 0 | 2 | 1.00 |
+
+Caveat: these numbers use hand-labelled cues fed straight into the engine. They prove the rules, not Gemini's detection. Real accuracy comes from `scripts/run_live_eval.py` (M8).
+
+**Acceptance (spec):** `pytest tests/test_risk_engine.py` green; FPR 0.0; recall ≥ 0.95. **Met.**
+
+---
+
+## M2: Bridge, audio gate, whisper routing, tools, in-memory repository
+
+**Status: done.** 32 tests green (13 from M0/M1, 19 new), ruff clean. No cloud.
+
+### As built (differences from the earlier draft of this plan)
+- Stayed inside the spec's file list: no `server/session.py` or `tests/fakes.py`. Test fakes (`FakeLeg`, `make_call`, `play`) live in `tests/conftest.py`.
+- `ScriptedBackend` was pulled forward from M3 into `server/guardian_agent.py`, because the spec's M2 tests are defined in terms of it. M3 is now only the Gemini backend.
+- `sessions` and `alerts` documents also carry `user_id` (the anonymous Firebase uid). Without it, Delete Everything could not find a user's data. `cue_logs` keeps exactly the four spec fields.
+- Alerts fire at the moment of escalation, so they carry the cues known then. In the CBI digital-arrest script that is three cues (score 90); the later two still raise the score to 100 and appear in the report.
+
+### Files
+| File | What it does |
+|---|---|
+| `server/bridge.py` | `Leg` protocol; `AudioGate` (closed by default, counts dropped chunks); `Bridge`: caller audio goes to the guardian and, unless on hold, to the user; user audio goes only to the caller; model audio goes only to the user and only while the gate is open; hold on intervention until the user stops it. The gate closes on `turn_complete` only after the whisper has started. |
+| `server/tools.py` | `SessionTools`: `log_cue` (validates, updates engine, stores minimal cue log, pushes `cue` and `risk` events), `raise_warning`, `speak_intervention` (refused unless the engine says SPEAK), `alert_family` (summary from cue types only), `alert_bank` (session id and cue types only), `draft_report` (1930 draft from profile, cue types and IST timestamps), `user_stop`, `hangup`. |
+| `server/guardian_agent.py` | `GuardianBackend` protocol; `ScriptedBackend` (replays labelled cues per caller turn; whisper is a soft chime until M4 fixtures exist). |
+| `server/repository.py` | `Repository` protocol; `InMemoryRepository` with Firestore-shaped collections, `expireAt` on every retained document, `delete_user_data` returning counts. |
+| `server/logging_filter.py` | Global LogRecord factory: args over 40 chars become `<redacted>`, bytes become `<N bytes>`, long model-library messages are replaced, model loggers raised to WARNING. |
+| `server/metrics.py` | `mark(session_id, stage)` and `marks(session_id)`, in memory only. |
+
+### UI events emitted (consumed by M5/M6)
+`risk {score, level, cues, cooldown}` · `cue {cue_type, confidence}` · `warning {score}` · `intervention {state, language}` · `alert {alert_id, summary, cue_types, contacts}` · `ended {outcome, max_risk_score}`
+
+### Tests (`tests/test_scam_breaker.py`)
+Spec tests: `test_genuine_bank_call`, `test_courier_delivery_call`, `test_hospital_emergency_call`, `test_digital_arrest_full_escalation`, `test_customs_parcel_scam`, `test_user_stop_override`, `test_barge_in_whisper_routing`, `test_audio_gate_blocks_model_audio_on_benign_call`, `test_zero_storage_privacy`, `test_delete_everything_removes_all_user_data` (repository level; the HTTP endpoint is M5), `test_batch_metrics`.
+Extra: `test_speak_intervention_only_after_engine_decides`, `test_hold_mutes_caller_toward_user`, `test_user_audio_never_reaches_guardian`, `test_logging_filter_redacts_long_model_strings`, `test_low_confidence_cue_is_not_stored`, `test_alert_family_uses_cue_types_only`, `test_draft_report_uses_cue_types_and_profile`, `test_metrics_marks_are_ordered`.
+
+### Acceptance (spec)
+Routing, gate, stop and privacy tests green. **Met.**
+
+---
+
+## M3: Guardian backend (scripted, then Gemini Live via ADK)
+
+**Status: not started.** Needs cloud access for the Gemini part.
+
+### Goal
+Feed caller audio to a guardian that reports cues through `log_cue`. Prove that the model stays silent on a benign line and reports a cue on a scam line.
+
+### Pre-work (verify before coding)
+- Read the ADK bidi-streaming guide (`adk.dev/streaming/dev-guide`) and the `adk-samples` `bidi-demo`.
+- Check the installed `google-adk` 2.16.0: `Runner`, `run_live`, `LiveRequestQueue`, `RunConfig`, `InMemorySessionService`, and the `save_live_blob`, transcription and resumption options.
+- Check `google-genai` 3.7.0: `LiveConnectConfig` fields `proactivity`, `enable_affective_dialog`, `session_resumption`, `context_window_compression`, `response_modalities`.
+- Record the exact signatures in a comment block at the top of `server/guardian_agent.py`.
+
+### Files to create
+| File | Responsibility |
+|---|---|
+| `server/guardian_agent.py` | `GuardianBackend` protocol; `ScriptedBackend`; `GeminiLiveBackend` |
+| `server/prompts.py` | System prompt text (kept separate so it can be reviewed alone) |
+| `scripts/smoke_guardian.py` | Manual smoke run: one scam line, one benign line; prints cues and decisions |
+| `tests/test_guardian.py` | Scripted-backend tests (no cloud) and `@cloud` Gemini tests |
+
+### Design
+
+**Protocol**
+```
+class GuardianBackend(Protocol):
+    async def start(self, session: CallSession) -> None: ...
+    async def send_caller_audio(self, pcm: bytes) -> None: ...
+    async def send_intervene(self, language: str) -> None: ...
+    async def close(self) -> None: ...
+```
+Backends push events back through `session` (cues via `log_cue`, model audio via `gate.forward`).
+
+**ScriptedBackend**
+- Reads the caller turns of a scenario. For each caller turn it calls `log_cue` with that turn's cues and confidence. No audio.
+- `send_intervene` records the request and produces a fixed audio stub (silence or a short fixture).
+
+**GeminiLiveBackend**
+- `Runner.run_live` with a `LiveRequestQueue`.
+- `RunConfig`: audio response modality, proactivity on, affective dialog on, session resumption on, context window compression on.
+- Input: caller PCM only. The user leg is never sent to the model.
+- Output: model audio chunks go through `gate.forward`. Text parts are dropped; they never reach a log or the UI.
+- Cue tool: `log_cue(cue_type: Literal[...5 values], confidence: float)`. The enum constrains the model.
+- Model-initiated tool calls must be answered; no call is allowed to speak.
+- Session resumption: store the resumption handle; on reconnect, the `CallSession` (and its engine state) is reused.
+- On `turn_complete` after an intervention: close the gate.
+
+**System prompt (`prompts.py`)**
+- Role, languages (Hindi, Tamil, English, code-mixed Indian English).
+- Absolute rule: stay silent; never address the caller; speak only on `INTERVENE <language>`.
+- Five cues with examples, including the three categories' hard-negative guidance.
+- The exact intervention wording from the spec, for `INTERVENE`.
+
+**Selection**
+- `GUARDIAN_BACKEND=scripted|gemini`, read by `config.py`. Default `scripted`.
+
+### Tasks
+1. Verify the ADK and genai APIs; write the signature comment.
+2. Write `prompts.py` and a test that the prompt contains all five cue names and the intervention sentence.
+3. Write `ScriptedBackend`; tests replay a scenario and check the gate and cue logs.
+4. Write `GeminiLiveBackend` behind the protocol. No live test until step 6.
+5. Write `scripts/smoke_guardian.py`.
+6. Run the `@cloud` smoke tests. Stop and report the exact error if the model or location fails.
+
+### Tests
+
+| Test | Type | Asserts |
+|---|---|---|
+| `test_scripted_replays_cues_in_order` | Offline | Cues logged match scenario turns |
+| `test_scripted_benign_never_opens_gate` | Offline | Genuine scenarios never open the gate |
+| `test_prompt_has_cues_and_intervention_line` | Offline | Prompt contains the five cue names and the spec's intervention text |
+| `test_gemini_smoke_logs_cue_on_scam_line` | `@cloud` | One scam line produces at least one `log_cue` |
+| `test_gemini_silent_on_benign_line` | `@cloud` | A benign line produces no model audio on the user leg |
+| `test_gemini_model_audio_dropped_without_intervention` | `@cloud` | Model audio when the gate is closed is dropped |
+
+### Acceptance (spec)
+- Smoke test: Gemini logs a cue from a scripted scam line; silent on a benign line.
+- If the live model cannot be reached, the report contains the exact error from the connection attempt (model name, location, status code), and the milestone is marked "scripted only".
+
+### Risks
+- Gemini Live model availability in the chosen location. Mitigation: try `us-central1`, then `asia-south1`; the name is config only.
+- The model speaks on benign calls. Mitigation: the gate, which the model cannot open.
+- ADK API drift from memory. Mitigation: verify before coding.
+
+---
+
+## M4: Mock call streamer and fixtures
+
+**Status: not started.**
+
+### Goal
+Run a complete mock call from scenario to user leg with the scripted backend, with no cloud.
+
+### Files
+| File | Responsibility |
+|---|---|
+| `server/mock_call_streamer.py` | Streams dual-channel 16 kHz, 16-bit, mono PCM per leg, in real time or faster |
+| `scripts/synthesize_scenarios.py` | Generates fixtures with Cloud Text-to-Speech (hi-IN, ta-IN, en-IN). Cloud-only; run on request. |
+| `tests/fixtures/` | Generated audio, git-ignored |
+| `tests/test_mock_call.py` | End-to-end offline run |
+
+### Design
+- Each scenario turn maps to one caller or user chunk. If `tests/fixtures/<id>_<turn>.pcm` exists, it streams the PCM; otherwise it injects the text into the scripted backend (text-injection fallback).
+- On connect, play "AI scam protection is active for this call." to both legs, English and Hindi versions, as fixtures or as an event if no fixtures exist.
+- Pacing: real time by default; a `speed` parameter for tests.
+- Caller turns go to the guardian; user turns go nowhere (privacy rule: user speech never reaches the model).
+
+### Tasks
+1. Streamer with text-injection mode; test it with the scripted backend.
+2. Add fixture loading; test with a generated tiny WAV-as-PCM fixture in a temp dir.
+3. Write `synthesize_scenarios.py` (not run). Checks ADC; prints the planned Cloud TTS calls for user approval before any call.
+4. Greeting playback on connect.
+
+### Tests
+
+| Test | Asserts |
+|---|---|
+| `test_mock_call_runs_end_to_end_scripted` | Digital arrest scenario runs to completion; warning, intervention and cue events appear in order |
+| `test_text_injection_fallback_when_fixture_missing` | Missing fixture does not fail the run |
+| `test_greeting_plays_to_both_legs` | Both legs receive the greeting |
+| `test_user_turns_never_reach_guardian` | Guardian receives only caller chunks |
+
+### Acceptance (spec)
+- A mock call runs end to end with `GUARDIAN_BACKEND=scripted`.
+
+### Risks
+- Cloud TTS cost and approval. The synthesis script must not run without the user's go-ahead.
+
+---
+
+## M5: FastAPI app, Firestore repository, mock bank, REST, emulator tests
+
+**Status: not started.** Needs Node and Java (installed) and the Firestore emulator.
+
+### Files
+| File | Responsibility |
+|---|---|
+| `server/main.py` | FastAPI app; WebSockets; REST; `/healthz`; CORS |
+| `server/auth.py` (new, small) | Verifies Firebase ID tokens with `firebase-admin`; skipped when `AUTH_REQUIRED=false` |
+| `server/firestore_repository.py` | `FirestoreRepository` (async client) |
+| `server/mock_bank_api.py` | `APIRouter`: `POST /mock-bank/alerts`, `GET /mock-bank/alerts` (in memory) |
+| `infra/firestore.rules` | Deny all client reads and writes, with an explanatory comment |
+| `infra/firestore.indexes.json` | Empty index list, or indexes needed by queries |
+| `infra/enable_ttl.sh` | The three `gcloud firestore fields ttls update expireAt ...` commands. Documented, not run. |
+| `firebase.json`, `.firebaserc` | Hosting and Firestore config, emulator on port 8081 |
+| `tests/test_firestore_emulator.py` | Emulator tests, marked for emulator use |
+
+### Design
+
+**WebSockets**
+- `/ws/mock-call/{scenario_id}?language=...&backend=...`: starts a mock call and streams both legs.
+- `/ws/ui/{session_id}`: sends JSON events `{type: risk|cue|warning|intervention|alert|ended|caller_audio, ...}`, plus binary frames: caller audio (16 kHz) tagged with a one-byte prefix, and whisper audio (24 kHz) tagged with a different prefix. Receives `{type: stop|not_a_scam|hangup}`.
+
+**REST**
+- `GET /api/me/summary`: `{audio_stored: "none", transcript_stored: "none", cue_count, alert_count}`.
+- `GET/POST /api/trusted-contacts`.
+- `GET /api/alerts/{id}`.
+- `GET /api/report/{session_id}`.
+- `GET/PUT /api/me/profile`.
+- `DELETE /api/me/data`: deletes `cue_logs`, `alerts` and `sessions` for the user; returns counts; does not rely on TTL.
+- `GET /healthz`.
+
+**Auth**
+- The app sends a Firebase ID token. The backend verifies it. When `AUTH_REQUIRED=false`, a fixed local user id is used.
+- Anonymous sign-in, per the setup guide.
+
+**CORS**
+- Allowed origins: the Firebase Hosting domains (`*.web.app`, `*.firebaseapp.com`) and `http://localhost:5173`.
+
+**Firestore**
+- Top-level collections: `users`, `trusted_contacts`, `sessions`, `cue_logs`, `alerts`.
+- Every document in `sessions`, `cue_logs` and `alerts` has `expireAt = now + RETENTION_DAYS`.
+- `sessions` stores only `max_risk_score`, `outcome`, `started_at`, `ended_at`, `expireAt`.
+- `cue_logs` stores only `{session_id, cue_type, timestamp, expireAt}`.
+- `FirestoreRepository` implements the same protocol as the in-memory one. `REPOSITORY=memory|firestore`.
+
+**Rules**
+- `allow read, write: if false;` with a comment: only the backend, using the Admin SDK and ADC, touches Firestore.
+
+### Tasks
+1. Write `FirestoreRepository` against the emulator. Run the shared repository contract tests against both implementations (one parametrised test file).
+2. Write `main.py` routes; test with FastAPI `TestClient` and `REPOSITORY=memory`.
+3. Write the mock bank router and test it.
+4. Write auth with a flag; test both paths.
+5. Write rules, indexes, `enable_ttl.sh` and `firebase.json`.
+6. Start the emulator: `firebase emulators:start --only firestore`; run emulator tests with `FIRESTORE_EMULATOR_HOST=localhost:8081`.
+
+### Tests
+
+| Test | Type | Asserts |
+|---|---|---|
+| `test_repository_contract[memory]` and `[firestore]` | Offline / emulator | Same behaviour from both implementations |
+| `test_delete_everything_removes_all_user_data` | Emulator | After the call, collections are empty for that user; counts match |
+| `test_expireAt_set_on_all_retained_docs` | Emulator | Every retained document has `expireAt` in the future |
+| `test_healthz` | Offline | 200 OK |
+| `test_summary_reports_none_for_audio_and_transcript` | Offline | Fields show `none` |
+| `test_profile_roundtrip` | Offline | PUT then GET returns the same profile |
+| `test_mock_bank_post_then_get` | Offline | Alert posted is returned by GET |
+| `test_websocket_ui_receives_events_in_order` | Offline | Events arrive in order |
+| `test_cors_allows_only_listed_origins` | Offline | Disallowed origin gets no CORS header |
+
+### Acceptance (spec)
+- Emulator tests green; Delete Everything works.
+
+### Risks
+- Firestore emulator first-run setup. Mitigation: `firebase setup:emulators:firestore` once.
+- Async Firestore client and tests. Mitigation: `pytest-asyncio` in auto mode (already configured).
+
+---
+
+## M6: React web app
+
+**Status: not started.** Needs Node 20+ (installed).
+
+### Files (under `web/`)
+- Vite + React + TypeScript + Tailwind scaffold. Create with `npm create vite@latest` and pin in `package-lock.json`.
+- `src/firebase.ts`: Firebase init from `VITE_FIREBASE_*`; anonymous sign-in.
+- `src/api.ts`: REST client; token attached.
+- `src/ws.ts`: UI WebSocket client; parses JSON and binary frames.
+- `src/audio.ts`: Web Audio playback. Caller audio at 16 kHz; whisper audio at 24 kHz. Mute caller playback during a hold.
+- `src/screens/LiveCall.tsx`, `FamilyAlert.tsx`, `PrivacyDashboard.tsx`, `Report.tsx`.
+- `src/components/RiskGauge.tsx`, `CueBadges.tsx`, `WarningBanner.tsx`, `BigButton.tsx`.
+- `.env.local.example` with placeholders. `.env.local` is git-ignored.
+
+### Screens
+
+**1. Live Call**
+- Risk meter 0 to 100: green below 40, amber 40 to 74, red 75 and above.
+- Cue badges appear as cues arrive, with names in plain English.
+- Warning banner at medium risk: silent, visual only.
+- Intervention state: whisper plays on the device; caller audio is muted; the banner reads "Hold. You are safe. Hang up now."
+- Buttons: **Hang Up** and **Not a Scam / Stop**.
+- Scenario picker: "Digital arrest scam", "Customs parcel", "Genuine bank call", "Courier OTP".
+- Caller audio plays during normal calls (user decision), muted on hold.
+
+**2. Family Alert**
+- One-sentence summary built by the backend from cue types.
+- Cue badges.
+- Buttons labelled with the contact's name ("Call <name>", "Call the bank").
+- Shows cue types only, never audio or quotes.
+
+**3. Privacy Dashboard**
+- Live counters: Audio stored: None; Transcript stored: None; cues logged; alerts.
+- "Who is told" list from trusted contacts.
+- **Delete everything**, with a confirmation step; calls `DELETE /api/me/data` and shows the returned counts.
+
+**4. Report**
+- The 1930 draft, pre-filled from the profile and cue types.
+- Editable text area; copy button.
+- Profile fields editable and saved with `PUT /api/me/profile`.
+
+### Accessibility and style
+- Tap targets at least 48 px. Text contrast at least 4.5:1. No animation that moves during a call.
+- Plain language. Hindi and English labels for the main actions.
+
+### Tasks
+1. Scaffold, Tailwind, Firebase anonymous sign-in against the emulator or a test project.
+2. Live Call against the M4 mock call, with the local backend.
+3. Family Alert, Privacy Dashboard, Report.
+4. Audio: caller playback, mute on hold, whisper playback; verify sample rates.
+
+### Tests
+- Unit tests with Vitest for: risk colour thresholds, cue-badge mapping, binary frame parsing, hold state.
+- Manual run of all four scenarios against the local backend; the checklist goes in `docs/DEMO_GUIDE.md`.
+
+### Acceptance (spec)
+- All four screens work against the local backend.
+
+### Risks
+- Web Audio autoplay rules: playback starts only after a user gesture. Mitigation: a "Start protection" button that creates the `AudioContext`.
+- Sample rate conversion in the browser. Mitigation: use `AudioBuffer` with the correct `sampleRate` per stream.
+
+---
+
+## M7: Infra and deploy files
+
+**Status: not started.** Deploy is run by the user after approval.
+
+### Files
+- `Dockerfile`: `python:3.11-slim`, non-root user, installs `requirements.txt`, runs `uvicorn server.main:app --host 0.0.0.0 --port 8080`.
+- `.dockerignore`: excludes `.venv`, `web`, `tests/fixtures`, `.env`.
+- `infra/cloudbuild.yaml`: builds to Artifact Registry and deploys Cloud Run in `asia-south1`.
+  - Service account: `scambreaker-run@hackathon-prototype-516715.iam.gserviceaccount.com`
+  - `--timeout=3600 --min-instances=0 --max-instances=3`
+  - Env (not secrets): `GOOGLE_GENAI_USE_VERTEXAI=TRUE`, `GOOGLE_CLOUD_PROJECT`, `GOOGLE_CLOUD_LOCATION`, `GEMINI_LIVE_MODEL`, `RETENTION_DAYS`.
+- `firebase.json` (already from M5): Hosting from `web/dist`, SPA rewrite to `index.html`.
+- `README.md` deploy section, pointing at the setup guide.
+
+### Process
+1. Write the files.
+2. Build the image locally if Docker is installed. If not, say so and skip.
+3. Show the user every `gcloud` and `firebase` command that changes cloud state. **Wait for approval.** Then run them one at a time and report output.
+4. Demo-day note: `--min-instances=1` for the demo, then back to 0.
+
+### Acceptance (spec)
+- Image builds (or the user confirms it isn't possible without Docker). The user approves and runs the deploy.
+
+### Risks
+- WebSocket timeout on Cloud Run: `--timeout=3600` is set; calls longer than that are cut.
+- Cold starts on demo day. Mitigation: `--min-instances=1` on demo day.
+
+---
+
+## M8: Zero-storage proof and docs
+
+**Status: not started.**
+
+### Files
+- `scripts/verify_zero_storage.py`: runs scenarios that contain canary words, then scans:
+  1. The in-memory repository, or Firestore via the emulator.
+  2. All captured log output.
+  3. The system temp directory (files created during the run).
+  4. The repository directory (excluding `.git`, `.venv`, `node_modules`).
+  Exits non-zero if any canary appears.
+- `docs/PRIVACY.md`: zero-storage design; what is kept and for how long; user controls; how `verify_zero_storage.py` proves it; honest trade-off (cloud routing exposes more than on-device analysis; mitigated by no storage, minimal data, and legal review before launch); alignment with the consent, purpose-limitation and data-minimisation principles of India's DPDP Act. Use "aligned with the principles of"; do not claim compliance. State that the fixtures are synthetic.
+- `docs/DEMO_GUIDE.md`: steps to run tests, start the server, start the web app, play each scenario, and what judges should see.
+- `README.md`: architecture diagram, setup link, commands.
+- `scripts/run_live_eval.py`: cloud-only; streams the synthesised audio through the Gemini backend and prints detection and false-alarm rates against the same labels. Not part of pytest. Do not claim these numbers prove real-world accuracy.
+
+### Tests
+- `test_zero_storage_privacy` (also in M2) and `verify_zero_storage.py` run in CI-style: exit code 0.
+
+### Acceptance (spec)
+- Canary scan passes; `PRIVACY.md` and `DEMO_GUIDE.md` written.
+
+---
+
+## Cut lines if time runs short
+
+Deadline: 6 Dec 2026.
+
+| If behind by | Keep | Drop or defer |
+|---|---|---|
+| Little | Everything | Nothing |
+| Some | M0–M2, M3 scripted, M4, M5 in-memory, M6 core screens, M8 canary scan | Firestore emulator tests, M7 image build, `run_live_eval.py` |
+| Much | M0–M2, M3 scripted, M4, M6 Live Call and Report only, PRIVACY.md | Family Alert and Dashboard polish, Firestore, deploy |
+
+The offline demo (scripted backend, in-memory repository) is the fallback. It works without any cloud access.
+
+---
+
+## Verification matrix
+
+| Check | Command | When |
+|---|---|---|
+| Unit and batch metrics | `.\.venv\Scripts\python.exe -m pytest -s` | Every milestone |
+| Lint | `.\.venv\Scripts\ruff.exe check .` | Every milestone |
+| Cloud prerequisites | `.\.venv\Scripts\python.exe scripts\check_gcp.py` | M0, M3, and after any cloud change |
+| Gemini smoke | `.\.venv\Scripts\python.exe -m pytest -m cloud` | M3 |
+| Firestore emulator | `firebase emulators:start --only firestore`, then `pytest -m emulator` | M5 |
+| Web unit tests | `npm test` in `web/` | M6 |
+| Mock call end to end | `GUARDIAN_BACKEND=scripted` server, plus web app | M4, M6 |
+| Canary scan | `.\.venv\Scripts\python.exe scripts\verify_zero_storage.py` | M8 |
+| Image build | `docker build .` (if Docker installed) | M7 |
+
+---
+
+## Exact commands to get started
+
+```powershell
+# Cloud prerequisites (once, by hand; see ScamBreaker_GCP_Firebase_Setup.md)
+gcloud config set project hackathon-prototype-516715
+gcloud auth application-default login
+gcloud auth application-default set-quota-project hackathon-prototype-516715
+
+# Re-check
+.\.venv\Scripts\python.exe scripts\check_gcp.py
+```
+
+If `gcloud` can't find Python on this machine:
+```powershell
+$env:CLOUDSDK_PYTHON = "$env:LOCALAPPDATA\Programs\Python\Python311\python.exe"
+```
