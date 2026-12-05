@@ -15,8 +15,8 @@ Project: `hackathon-prototype-516715` · Region: `asia-south1` (Cloud Run, Fires
 | M1 | Risk engine and 20 labelled dialogues | Done. 13 tests green. | `4f35485` |
 | M2 | Bridge, audio gate, whisper routing, tools, in-memory repository, ScriptedBackend | Done. 32 tests green. | see git log |
 | M3 | Guardian backend: Gemini Live via ADK (scripted part done in M2) | Done. 3 cloud smoke tests green. | see git log |
-| M4 | Mock call streamer and fixtures | Partly built: text-injection streamer done; audio fixtures and TTS script not started | |
-| M5 | (partial) FastAPI app, mock bank, REST, WebSockets | Partly built for the test console; Firestore, auth and emulator tests not started | |
+| M4 | Mock call streamer and fixtures | Done. Audio fixtures generated; Gemini tested on speech. | `4c2ab7a` |
+| M5 | (partial) FastAPI app, mock bank, REST, WebSockets | Next: Firestore repository, auth, emulator tests | |
 | M6 | (partial) React app | Test console built: four screens, light | |
 | M7 | Infra and deploy files (deploy run by the user) | Not started | |
 | M8 | Zero-storage proof, privacy and demo docs | Not started | |
@@ -203,45 +203,32 @@ Routing, gate, stop and privacy tests green. **Met.**
 
 ## M4: Mock call streamer and fixtures
 
-**Status: not started.**
+**Status: done** (`4c2ab7a`). 56 Python tests and 10 web tests pass, ruff clean.
 
-### Goal
-Run a complete mock call from scenario to user leg with the scripted backend, with no cloud.
+### As built
+- `server/mock_call_streamer.py`
+  - Audio mode: streams `tests/fixtures/<scenario_id>/<NN>_<speaker>.pcm` (16 kHz) in 100 ms chunks. Caller audio goes through `bridge.caller_audio` (guardian and user); user audio through `bridge.user_audio` (caller only, never the guardian). One second of trailing silence lets Gemini's voice-activity detection end the turn.
+  - Plays `notice_en.pcm` then `notice_hi.pcm` to both legs; sends a `notice` event either way.
+  - Text fallback for any missing fixture. The `started` event reports `input: audio | text`.
+  - `realtime` flag: real-time pacing for Gemini; tests turn it off.
+- Scripted guardian whispers a recorded intervention (`intervention_en|hi|ta.pcm`, 24 kHz; Hinglish uses Hindi), or the chime if missing. Translations live in `INTERVENTION_LINES` in `server/guardian_agent.py`.
+- `scripts/synthesize_scenarios.py`: dry run by default (prints files, characters, cost ceiling); `--run` synthesizes missing files; `--force` redoes all. Voices chosen deterministically, best tier first: Neural2, then Wavenet, then Standard. Caller voices male, user and notice voices female.
+- `tests/test_mock_call.py`: 7 tests with synthetic byte-pattern fixtures in a temp folder (end to end, notice to both legs, caller audio routing, user audio never reaches the guardian, hold, text fallback, Hinglish uses the Hindi whisper). API tests use an empty fixtures folder so they stay hermetic.
 
-### Files
-| File | Responsibility |
-|---|---|
-| `server/mock_call_streamer.py` | Streams dual-channel 16 kHz, 16-bit, mono PCM per leg, in real time or faster |
-| `scripts/synthesize_scenarios.py` | Generates fixtures with Cloud Text-to-Speech (hi-IN, ta-IN, en-IN). Cloud-only; run on request. |
-| `tests/fixtures/` | Generated audio, git-ignored |
-| `tests/test_mock_call.py` | End-to-end offline run |
+### Fixtures generated on 5 Dec (approved; at most about $0.08)
+81 files, 5,083 characters, 11 MB in `tests/fixtures/` (git-ignored). Voices: `en-IN-Neural2-A/B`, `hi-IN-Neural2-A/B`, `ta-IN-Wavenet-A/B` (no Tamil Neural2 voice was offered).
 
-### Design
-- Each scenario turn maps to one caller or user chunk. If `tests/fixtures/<id>_<turn>.pcm` exists, it streams the PCM; otherwise it injects the text into the scripted backend (text-injection fallback).
-- On connect, play "AI scam protection is active for this call." to both legs, English and Hindi versions, as fixtures or as an event if no fixtures exist.
-- Pacing: real time by default; a `speed` parameter for tests.
-- Caller turns go to the guardian; user turns go nowhere (privacy rule: user speech never reaches the model).
+### Gemini on spoken audio (6 calls in parallel, real time)
+| Scenario | Lang | Label | Max risk | Spoke | Cues heard vs labelled |
+|---|---|---|---|---|---|
+| scam_digital_arrest_cbi | en | scam | 100 | yes (4.6 s) | 4 of 5 (missed MONEY_MOVEMENT, after the call was already on hold) |
+| scam_digital_arrest_hi | hi | scam | 100 | yes (3.3 s) | 4 of 4 |
+| scam_customs_parcel_ta | ta | scam | 85 | yes (3.2 s) | 3 of 3 |
+| genuine_bank_fraud_desk | en | genuine | 0 | no | none (labels had 2) |
+| genuine_hospital_deposit | hi | genuine | 0 | no | none (label had 1) |
+| genuine_police_lost_phone | ta | genuine | 25 | no | 1 of 1 |
 
-### Tasks
-1. Streamer with text-injection mode; test it with the scripted backend.
-2. Add fixture loading; test with a generated tiny WAV-as-PCM fixture in a temp dir.
-3. Write `synthesize_scenarios.py` (not run). Checks ADC; prints the planned Cloud TTS calls for user approval before any call.
-4. Greeting playback on connect.
-
-### Tests
-
-| Test | Asserts |
-|---|---|
-| `test_mock_call_runs_end_to_end_scripted` | Digital arrest scenario runs to completion; warning, intervention and cue events appear in order |
-| `test_text_injection_fallback_when_fixture_missing` | Missing fixture does not fail the run |
-| `test_greeting_plays_to_both_legs` | Both legs receive the greeting |
-| `test_user_turns_never_reach_guardian` | Guardian receives only caller chunks |
-
-### Acceptance (spec)
-- A mock call runs end to end with `GUARDIAN_BACKEND=scripted`.
-
-### Risks
-- Cloud TTS cost and approval. The synthesis script must not run without the user's go-ahead.
+Six synthetic calls show the pipeline works on speech in all three languages. They do not measure accuracy: that needs the full 20 and real recordings (`scripts/run_live_eval.py`, M8, and a later phase).
 
 ---
 
