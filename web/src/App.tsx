@@ -1,0 +1,40 @@
+import { useState } from "react";
+import { useCall } from "./lib/useCall";
+import { FamilyAlert } from "./screens/FamilyAlert";
+import { LiveCall } from "./screens/LiveCall";
+import { Privacy } from "./screens/Privacy";
+import { Report } from "./screens/Report";
+
+const TABS = ["Live call", "Family alert", "Privacy", "Report"] as const;
+type Tab = (typeof TABS)[number];
+
+export default function App() {
+  const [tab, setTab] = useState<Tab>("Live call");
+  const call = useCall();
+
+  return (
+    <div className="mx-auto max-w-3xl p-4">
+      <header className="mb-4">
+        <h1 className="text-3xl font-bold">ScamBreaker</h1>
+        <p className="text-slate-600">Test console. Mock calls only: no real phone call is analysed.</p>
+      </header>
+      <nav className="mb-4 flex flex-wrap gap-2" aria-label="Screens">
+        {TABS.map((t) => (
+          <button
+            key={t}
+            aria-current={tab === t ? "page" : undefined}
+            onClick={() => setTab(t)}
+            className={`min-h-12 rounded-xl px-4 py-2 text-lg font-semibold ${tab === t ? "bg-slate-900 text-white" : "border-2 border-slate-800 bg-white"}`}
+          >
+            {t}
+            {t === "Family alert" && call.state.alert && " •"}
+          </button>
+        ))}
+      </nav>
+      {tab === "Live call" && <LiveCall {...call} />}
+      {tab === "Family alert" && <FamilyAlert state={call.state} />}
+      {tab === "Privacy" && <Privacy refreshKey={call.state.phase} onDeleted={call.reset} />}
+      {tab === "Report" && <Report state={call.state} />}
+    </div>
+  );
+}

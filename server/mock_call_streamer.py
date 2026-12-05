@@ -1,0 +1,142 @@
+"""Runs a scripted mock call: builds the call, then feeds the scenario to the guardian turn by turn.
+
+Today this is text-injection mode: the caller's lines are sent as text, so no audio fixtures are needed.
+Fixture playback (16 kHz PCM from tests/fixtures/) plugs into run_scenario later.
+
+The UI channel carries JSON events and binary audio frames: one tag byte, then 16-bit little-endian PCM.
+"""
+import asyncio
+import contextlib
+from dataclasses import dataclass, field
+from typing import Any
+
+from server.bridge import CALLER_AUDIO, NOTICE, WHISPER, Bridge
+from server.guardian_agent import GeminiLiveBackend, GuardianBackend, create_backend
+from server.mock_bank_api import send_alert
+from server.repository import Repository
+from server.tools import SessionTools
+
+FRAME_TAGS = {CALLER_AUDIO: 1, WHISPER: 2, NOTICE: 3}  # first byte of every binary frame sent to the UI
+LIVE_TURN_TIMEOUT = 40.0
+LIVE_QUIET_SECONDS = 4.0
+LIVE_MAX_SETTLE = 45.0
+
+
+class UiChannel:
+    """Events and audio for one UI client. Buffers until the client connects, then drains in order."""
+
+    def __init__(self) -> None:
+        self.queue: asyncio.Queue[dict[str, Any] | bytes | None] = asyncio.Queue()
+
+    async def event(self, event: dict[str, Any]) -> None:
+        await self.queue.put(event)
+
+    async def audio(self, kind: str, pcm: bytes) -> None:
+        await self.queue.put(bytes([FRAME_TAGS[kind]]) + pcm)
+
+    def close(self) -> None:
+        self.queue.put_nowait(None)
+
+
+class UiLeg:
+    """The user's leg: whatever the user would hear is forwarded to the UI."""
+
+    def __init__(self, channel: UiChannel) -> None:
+        self._channel = channel
+
+    async def write(self, kind: str, pcm: bytes) -> None:
+        await self._channel.audio(kind, pcm)
+
+
+class MockCallerLeg:
+    """The scammer's leg in a mock call. Counts bytes so the UI can show that nothing private reaches it."""
+
+    def __init__(self) -> None:
+        self.received: dict[str, int] = {}
+
+    async def write(self, kind: str, pcm: bytes) -> None:
+        self.received[kind] = self.received.get(kind, 0) + len(pcm)
+
+
+@dataclass
+class ActiveCall:
+    session_id: str
+    scenario: dict[str, Any]
+    backend_name: str
+    channel: UiChannel
+    bridge: Bridge
+    tools: SessionTools
+    guardian: GuardianBackend
+    caller_leg: MockCallerLeg
+    hangup_requested: asyncio.Event = field(default_factory=asyncio.Event)
+    finished: bool = False
+
+
+async def start_call(
+    session_id: str, scenario: dict[str, Any], backend_name: str, user_id: str, repo: Repository, channel: UiChannel
+) -> ActiveCall:
+    caller_leg = MockCallerLeg()
+    bridge = Bridge(session_id, caller_leg, UiLeg(channel))
+    tools = SessionTools(session_id, user_id, scenario["language"], repo, channel.event, bridge, send_alert)
+    guardian = create_backend(
+        backend_name, session_id=session_id, bridge=bridge, on_cue=tools.log_cue, scenario=scenario
+    )
+    bridge.guardian = guardian
+    tools.intervene = guardian.send_intervene
+    await repo.start_session(session_id, user_id)
+    await guardian.start()
+    call = ActiveCall(session_id, scenario, backend_name, channel, bridge, tools, guardian, caller_leg)
+    await channel.event({
+        "type": "started",
+        "session_id": session_id,
+        "scenario_id": scenario["id"],
+        "backend": backend_name,
+        "language": scenario["language"],
+        "turns": len(scenario["turns"]),
+    })
+    return call
+
+
+async def wait_for_cues_to_settle(
+    tools: SessionTools, quiet: float = LIVE_QUIET_SECONDS, limit: float = LIVE_MAX_SETTLE
+) -> None:
+    """Gemini reports cues one by one, some after its turn ends: wait until none has arrived for `quiet` seconds."""
+    waited = quiet_for = 0.0
+    seen = len(tools.engine.cues)
+    while waited < limit and quiet_for < quiet:
+        await asyncio.sleep(0.5)
+        waited += 0.5
+        now = len(tools.engine.cues)
+        quiet_for = 0.0 if now != seen else quiet_for + 0.5
+        seen = now
+
+
+async def run_scenario(call: ActiveCall, pace: float = 1.0, show_script: bool = True) -> None:
+    """Feed every turn to the guardian. Caller lines are sent as text; user lines never reach the model."""
+    turns = call.scenario["turns"]
+    for index, turn in enumerate(turns):
+        if call.hangup_requested.is_set():
+            break
+        await asyncio.sleep(pace)
+        if show_script:  # synthetic test line from the scenario file, labelled as such in the UI
+            await call.channel.event({"type": "script_line", "n": index + 1, "of": len(turns),
+                                      "speaker": turn["speaker"], "text": turn["text"]})
+        if turn["speaker"] != "caller":
+            continue
+        if isinstance(call.guardian, GeminiLiveBackend):
+            await call.guardian.send_caller_text(turn["text"])
+            await call.guardian.wait_turn_complete(LIVE_TURN_TIMEOUT)
+            await wait_for_cues_to_settle(call.tools)
+        else:
+            await call.guardian.end_caller_turn()  # the scripted backend reports this turn's labelled cues
+
+
+async def finish_call(call: ActiveCall) -> None:
+    if call.finished:
+        return
+    call.finished = True
+    await call.tools.hangup()
+    with contextlib.suppress(Exception):
+        await call.guardian.close()
+    await call.channel.event({"type": "closed", "mock_caller_received": call.caller_leg.received})
+    call.channel.close()

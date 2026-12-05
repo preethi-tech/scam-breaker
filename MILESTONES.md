@@ -15,9 +15,9 @@ Project: `hackathon-prototype-516715` · Region: `asia-south1` (Cloud Run, Fires
 | M1 | Risk engine and 20 labelled dialogues | Done. 13 tests green. | `4f35485` |
 | M2 | Bridge, audio gate, whisper routing, tools, in-memory repository, ScriptedBackend | Done. 32 tests green. | see git log |
 | M3 | Guardian backend: Gemini Live via ADK (scripted part done in M2) | Done. 3 cloud smoke tests green. | see git log |
-| M4 | Mock call streamer and fixtures | Next | |
-| M5 | FastAPI app, Firestore repository, mock bank, REST, emulator tests | Not started | |
-| M6 | React web app, four screens | Not started | |
+| M4 | Mock call streamer and fixtures | Partly built: text-injection streamer done; audio fixtures and TTS script not started | |
+| M5 | (partial) FastAPI app, mock bank, REST, WebSockets | Partly built for the test console; Firestore, auth and emulator tests not started | |
+| M6 | (partial) React app | Test console built: four screens, light | |
 | M7 | Infra and deploy files (deploy run by the user) | Not started | |
 | M8 | Zero-storage proof, privacy and demo docs | Not started | |
 
@@ -439,6 +439,52 @@ Run a complete mock call from scenario to user leg with the scripted backend, wi
 
 ### Acceptance (spec)
 - Canary scan passes; `PRIVACY.md` and `DEMO_GUIDE.md` written.
+
+---
+
+## Test console (built ahead of M4–M6 so the work so far can be tried by hand)
+
+A light UI and the smallest backend it needs. Everything below is shaped to grow into the real M4, M5 and M6 files.
+
+### Run it
+```powershell
+# terminal 1: backend (scripted guardian by default; the UI can switch a call to Gemini)
+.\.venv\Scripts\python.exe -m uvicorn server.main:app --port 8080
+# terminal 2: web app
+cd web
+npm install        # first time only
+npm run dev        # http://localhost:5173
+```
+Optional: copy `web/.env.local.example` to `web/.env.local` to point at another backend.
+
+### Backend pieces added
+| File | What it is | Grows into |
+|---|---|---|
+| `server/main.py` | `create_app()`; `/healthz`; `/api/scenarios`; `/api/me/summary`, `/profile`, `DELETE /api/me/data`; trusted contacts; `/api/alerts/{id}`; `/api/report/{session_id}`; `/ws/ui/{session_id}` and `/ws/mock-call/{scenario_id}`; CORS for localhost and the Firebase Hosting origins | M5: add auth, `REPOSITORY=firestore`, deploy |
+| `server/mock_call_streamer.py` | Builds a call (bridge, tools, guardian, UI channel) and feeds the scenario turn by turn in text-injection mode | M4: add PCM fixture playback and the greeting |
+| `server/mock_bank_api.py` | `POST/GET /mock-bank/alerts`, in memory | Final as specified |
+| `server/scenarios.py` | Loads `tests/scenarios.json` for the streamer | Final |
+
+### UI protocol
+- JSON events on `/ws/ui/{session_id}`: `started`, `script_line`, `risk`, `cue`, `warning`, `intervention`, `alert`, `ended`, `closed`, `error`.
+- Binary frames: one tag byte (1 = caller 16 kHz, 2 = whisper 24 kHz, 3 = notice 16 kHz) then 16-bit little-endian PCM.
+- The UI sends `{"type": "stop" | "not_a_scam" | "hangup"}`.
+- `script_line` carries the synthetic line from the scenario file so testers can see what the mock caller "says". It exists only in text-injection mode and can be turned off with `show_script=0`. It is not stored anywhere. Real calls will never have it.
+
+### UI (`web/`)
+Vite 8, React 19, TypeScript 7, Tailwind 4, Vitest. Four tabs: Live call (scenario picker, scripted or Gemini guardian, risk meter, cue badges, warning and intervention banners, Hang up and Not a scam buttons, whisper playback, developer log), Family alert, Privacy (what is stored, trusted contacts, profile, Delete everything with confirmation), Report (editable 1930 draft, copy).
+`src/lib/callState.ts` is a pure reducer with unit tests; `useCall.ts` owns the two sockets and the audio player.
+
+### Verified
+- 49 Python tests (10 new API tests over real WebSocket sessions) and 10 web unit tests pass; `npm run build` passes; ruff clean.
+- Real server plus real sockets (scripted): events in order, risk 25, 55, 90, 100, whisper frames to the user only, mock caller heard nothing.
+- Real server plus Gemini (customs parcel): warned at 55, escalated at 85, 3.6 s of whispered speech to the user only, nothing to the mock caller, 31 s total.
+- **Not verified:** clicking through the UI in a real browser, and whether the whisper is audible there. No browser automation was run.
+
+### Known rough edges
+- Gemini repeats the same cue (for example AUTHORITY_CLAIM four times in one call). The engine counts each category once, but the cue log and the UI event log record every repeat.
+- No auth: one local user. Real Firebase sign-in is M5/M6.
+- State is in memory; restarting the server clears it.
 
 ---
 

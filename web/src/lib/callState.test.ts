@@ -1,0 +1,51 @@
+import { describe, expect, it } from "vitest";
+import { initialState, reducer, type CallState } from "./callState";
+import { levelFor, type UiEvent } from "./events";
+
+const run = (events: UiEvent[], from: CallState = initialState) => events.reduce(reducer, from);
+const risk = (score: number, cooldown = false): UiEvent => ({ type: "risk", score, level: levelFor(score), cues: [], cooldown });
+
+describe("risk level colours match the server thresholds", () => {
+  it.each([[0, "low"], [39, "low"], [40, "medium"], [74, "medium"], [75, "high"], [100, "high"]])("%i -> %s", (score, level) => {
+    expect(levelFor(score)).toBe(level);
+  });
+});
+
+describe("call state", () => {
+  it("shows a warning, then switches to the intervention", () => {
+    const warned = run([risk(55), { type: "warning", score: 55 }]);
+    expect(warned.warning && !warned.intervening).toBe(true);
+    const intervened = run([risk(85), { type: "intervention", state: "started", language: "en" }], warned);
+    expect(intervened.intervening).toBe(true);
+    expect(intervened.warning).toBe(false);
+  });
+
+  it("returns to calm when the user stops the call", () => {
+    const hot = run([risk(90), { type: "intervention", state: "started", language: "en" }]);
+    const stopped = run([risk(0, true)], hot);
+    expect(stopped.intervening).toBe(false);
+    expect(stopped.warning).toBe(false);
+    expect(stopped.cooldown).toBe(true);
+    expect(stopped.maxScore).toBe(90);
+  });
+
+  it("keeps the family alert and finishes the call", () => {
+    const done = run([
+      { type: "alert", alert_id: "a1", summary: "Possible scam call.", cue_types: ["ARREST_THREAT"], contacts: [] },
+      { type: "ended", outcome: "intervened", max_risk_score: 100 },
+      { type: "closed", mock_caller_received: {} },
+    ]);
+    expect(done.phase).toBe("ended");
+    expect(done.alert?.alertId).toBe("a1");
+    expect(done.outcome).toBe("intervened");
+    expect(done.maxScore).toBe(100);
+  });
+
+  it("starts clean for each new call", () => {
+    const old = run([risk(80), { type: "warning", score: 80 }]);
+    const fresh = reducer(old, { type: "connecting", sessionId: "s2", scenarioId: "x", backend: "scripted" });
+    expect(fresh.score).toBe(0);
+    expect(fresh.warning).toBe(false);
+    expect(fresh.phase).toBe("connecting");
+  });
+});

@@ -1,0 +1,31 @@
+// Events the backend pushes on /ws/ui/{session_id}. Keep in step with server/tools.py and mock_call_streamer.py.
+export type RiskLevel = "low" | "medium" | "high";
+
+export type UiEvent =
+  | { type: "started"; session_id: string; scenario_id: string; backend: string; language: string; turns: number }
+  | { type: "script_line"; n: number; of: number; speaker: "caller" | "user"; text: string }
+  | { type: "risk"; score: number; level: RiskLevel; cues: string[]; cooldown: boolean }
+  | { type: "cue"; cue_type: string; confidence: number }
+  | { type: "warning"; score: number }
+  | { type: "intervention"; state: string; language: string }
+  | { type: "alert"; alert_id: string; summary: string; cue_types: string[]; contacts: { name: string; phone: string }[] }
+  | { type: "ended"; outcome: string; max_risk_score: number }
+  | { type: "closed"; mock_caller_received: Record<string, number> }
+  | { type: "error"; message: string };
+
+// First byte of every binary frame; the rest is 16-bit little-endian mono PCM.
+export const FRAME_CALLER = 1; // 16 kHz caller audio
+export const FRAME_WHISPER = 2; // 24 kHz model audio, user only
+export const FRAME_NOTICE = 3; // 16 kHz "protection is active" notice
+
+export const CUE_LABELS: Record<string, string> = {
+  AUTHORITY_CLAIM: "Claims authority",
+  ARREST_THREAT: "Arrest threat",
+  SECRECY_DEMAND: "Demands secrecy",
+  DONT_HANG_UP: "Don't hang up",
+  MONEY_MOVEMENT: "Money transfer",
+};
+
+export function levelFor(score: number): RiskLevel {
+  return score >= 75 ? "high" : score >= 40 ? "medium" : "low";
+}
