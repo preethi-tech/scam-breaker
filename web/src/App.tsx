@@ -1,3 +1,4 @@
+import { FirebaseError } from "firebase/app";
 import { useEffect, useState } from "react";
 import { useCall } from "./lib/useCall";
 import { FamilyAlert } from "./screens/FamilyAlert";
@@ -12,6 +13,7 @@ type Tab = (typeof TABS)[number];
 export default function App() {
   const [tab, setTab] = useState<Tab>("Live call");
   const [signIn, setSignIn] = useState<"pending" | "signed-in" | "signed-out" | "failed">("pending");
+  const [signInError, setSignInError] = useState("");
   const call = useCall();
 
   useEffect(() => {
@@ -19,6 +21,7 @@ export default function App() {
       () => setSignIn(hasFirebaseConfig ? "signed-in" : "signed-out"),
       (error: unknown) => {
         console.error("Firebase sign-in failed", error);
+        setSignInError(error instanceof FirebaseError ? error.code : String(error));
         setSignIn("failed");
       },
     );
@@ -31,7 +34,7 @@ export default function App() {
         <p className="text-slate-600" role="status">
           {signIn === "pending"
             ? "Signing in..."
-            : "Sign-in failed. Check that Anonymous sign-in is enabled in the Firebase console, then reload."}
+            : `Sign-in failed (${signInError}). In the Firebase console, open Authentication, click Get started, then enable Anonymous under Sign-in method. Reload after that.`}
         </p>
       </div>
     );
