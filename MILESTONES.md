@@ -11,11 +11,11 @@ Project: `hackathon-prototype-516715` · Region: `asia-south1` (Cloud Run, Fires
 
 | # | Milestone | Status | Commit |
 |---|---|---|---|
-| M0 | Scaffold, config, pinned deps, `check_gcp.py` | Done. Cloud checks blocked on ADC. | `d617e2f` |
+| M0 | Scaffold, config, pinned deps, `check_gcp.py` | Done. All three cloud checks pass (5 Dec). | `d617e2f` |
 | M1 | Risk engine and 20 labelled dialogues | Done. 13 tests green. | `4f35485` |
 | M2 | Bridge, audio gate, whisper routing, tools, in-memory repository, ScriptedBackend | Done. 32 tests green. | see git log |
-| M3 | Guardian backend: Gemini Live via ADK (scripted part done in M2) | Next. Blocked on ADC. | |
-| M4 | Mock call streamer and fixtures | Not started | |
+| M3 | Guardian backend: Gemini Live via ADK (scripted part done in M2) | Done. 3 cloud smoke tests green. | see git log |
+| M4 | Mock call streamer and fixtures | Next | |
 | M5 | FastAPI app, Firestore repository, mock bank, REST, emulator tests | Not started | |
 | M6 | React web app, four screens | Not started | |
 | M7 | Infra and deploy files (deploy run by the user) | Not started | |
@@ -172,89 +172,32 @@ Routing, gate, stop and privacy tests green. **Met.**
 
 ---
 
-## M3: Guardian backend (scripted, then Gemini Live via ADK)
+## M3: Guardian backend (Gemini Live via ADK)
 
-**Status: not started.** Needs cloud access for the Gemini part.
+**Status: done.** 39 offline tests and 3 `@cloud` smoke tests green; ruff clean.
 
-### Goal
-Feed caller audio to a guardian that reports cues through `log_cue`. Prove that the model stays silent on a benign line and reports a cue on a scam line.
+### Cloud setup done on 5 Dec (approved by the user)
+- Enabled: aiplatform, firestore, run, firebase, firebasehosting, cloudbuild, artifactregistry, texttospeech, identitytoolkit. (secretmanager left out: no secrets in this design.)
+- Created Firestore `(default)`, Native mode, `asia-south1`.
+- `check_gcp.py`: ADC, Firestore write/read/delete and Gemini Live (`gemini-3.8-live`, `us-central1`) all PASS.
 
-### Pre-work (verify before coding)
-- Read the ADK bidi-streaming guide (`adk.dev/streaming/dev-guide`) and the `adk-samples` `bidi-demo`.
-- Check the installed `google-adk` 2.16.0: `Runner`, `run_live`, `LiveRequestQueue`, `RunConfig`, `InMemorySessionService`, and the `save_live_blob`, transcription and resumption options.
-- Check `google-genai` 3.7.0: `LiveConnectConfig` fields `proactivity`, `enable_affective_dialog`, `session_resumption`, `context_window_compression`, `response_modalities`.
-- Record the exact signatures in a comment block at the top of `server/guardian_agent.py`.
+### As built (`server/guardian_agent.py`)
+- `SYSTEM_PROMPT`: silent guardian; five cues with examples; hard negatives; speaks only on `INTERVENE <language>` with the spec's sentence.
+- `log_cue(cue_type: Literal[5 cues], confidence: float)`: ADK generates an enum-constrained schema (checked by a test).
+- `build_run_config()`: BIDI streaming, audio responses, proactive audio, affective dialog, session resumption, sliding-window context compression, `save_live_blob=False`.
+- **Finding: ADK turns input and output audio transcription ON by default.** Both are set to `None` explicitly, and `test_run_config_stores_nothing` fails if that ever changes.
+- `GeminiLiveBackend`: `InMemorySessionService`, session deleted on close; caller audio sent as `audio/pcm;rate=16000`; model audio goes only through `bridge.model_audio` (the gate); text parts dropped; stream errors logged as the exception class only.
+- `create_backend(name, ...)` selects by `GUARDIAN_BACKEND`.
 
-### Files to create
-| File | Responsibility |
-|---|---|
-| `server/guardian_agent.py` | `GuardianBackend` protocol; `ScriptedBackend`; `GeminiLiveBackend` |
-| `server/prompts.py` | System prompt text (kept separate so it can be reviewed alone) |
-| `scripts/smoke_guardian.py` | Manual smoke run: one scam line, one benign line; prints cues and decisions |
-| `tests/test_guardian.py` | Scripted-backend tests (no cloud) and `@cloud` Gemini tests |
+### Smoke results (real Gemini, text injection of one line)
+- Scam line (CBI, warrant, secrecy, stay on the call, RBI account): all five cues, score 100, in 4 of 4 repeat runs. The engine escalated and the whisper was heard on the user leg only.
+- Benign courier line: score below 40, nothing heard.
+- Cues arrive one by one, some seconds after the model's turn ends. The tests wait for cues to settle. Latency is out of scope for now, but this matters for the later latency phase.
 
-### Design
-
-**Protocol**
-```
-class GuardianBackend(Protocol):
-    async def start(self, session: CallSession) -> None: ...
-    async def send_caller_audio(self, pcm: bytes) -> None: ...
-    async def send_intervene(self, language: str) -> None: ...
-    async def close(self) -> None: ...
-```
-Backends push events back through `session` (cues via `log_cue`, model audio via `gate.forward`).
-
-**ScriptedBackend**
-- Reads the caller turns of a scenario. For each caller turn it calls `log_cue` with that turn's cues and confidence. No audio.
-- `send_intervene` records the request and produces a fixed audio stub (silence or a short fixture).
-
-**GeminiLiveBackend**
-- `Runner.run_live` with a `LiveRequestQueue`.
-- `RunConfig`: audio response modality, proactivity on, affective dialog on, session resumption on, context window compression on.
-- Input: caller PCM only. The user leg is never sent to the model.
-- Output: model audio chunks go through `gate.forward`. Text parts are dropped; they never reach a log or the UI.
-- Cue tool: `log_cue(cue_type: Literal[...5 values], confidence: float)`. The enum constrains the model.
-- Model-initiated tool calls must be answered; no call is allowed to speak.
-- Session resumption: store the resumption handle; on reconnect, the `CallSession` (and its engine state) is reused.
-- On `turn_complete` after an intervention: close the gate.
-
-**System prompt (`prompts.py`)**
-- Role, languages (Hindi, Tamil, English, code-mixed Indian English).
-- Absolute rule: stay silent; never address the caller; speak only on `INTERVENE <language>`.
-- Five cues with examples, including the three categories' hard-negative guidance.
-- The exact intervention wording from the spec, for `INTERVENE`.
-
-**Selection**
-- `GUARDIAN_BACKEND=scripted|gemini`, read by `config.py`. Default `scripted`.
-
-### Tasks
-1. Verify the ADK and genai APIs; write the signature comment.
-2. Write `prompts.py` and a test that the prompt contains all five cue names and the intervention sentence.
-3. Write `ScriptedBackend`; tests replay a scenario and check the gate and cue logs.
-4. Write `GeminiLiveBackend` behind the protocol. No live test until step 6.
-5. Write `scripts/smoke_guardian.py`.
-6. Run the `@cloud` smoke tests. Stop and report the exact error if the model or location fails.
-
-### Tests
-
-| Test | Type | Asserts |
-|---|---|---|
-| `test_scripted_replays_cues_in_order` | Offline | Cues logged match scenario turns |
-| `test_scripted_benign_never_opens_gate` | Offline | Genuine scenarios never open the gate |
-| `test_prompt_has_cues_and_intervention_line` | Offline | Prompt contains the five cue names and the spec's intervention text |
-| `test_gemini_smoke_logs_cue_on_scam_line` | `@cloud` | One scam line produces at least one `log_cue` |
-| `test_gemini_silent_on_benign_line` | `@cloud` | A benign line produces no model audio on the user leg |
-| `test_gemini_model_audio_dropped_without_intervention` | `@cloud` | Model audio when the gate is closed is dropped |
-
-### Acceptance (spec)
-- Smoke test: Gemini logs a cue from a scripted scam line; silent on a benign line.
-- If the live model cannot be reached, the report contains the exact error from the connection attempt (model name, location, status code), and the milestone is marked "scripted only".
-
-### Risks
-- Gemini Live model availability in the chosen location. Mitigation: try `us-central1`, then `asia-south1`; the name is config only.
-- The model speaks on benign calls. Mitigation: the gate, which the model cannot open.
-- ADK API drift from memory. Mitigation: verify before coding.
+### Not yet proven
+- Audio input (not text) through Gemini: needs the M4 TTS fixtures; covered by `scripts/run_live_eval.py` in M8.
+- Hindi and Tamil detection quality: same.
+- Long-call session resumption across a real reconnect: configured, not exercised.
 
 ---
 

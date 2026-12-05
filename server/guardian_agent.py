@@ -1,19 +1,73 @@
 """Guardian backends: something that listens to the caller leg and reports scam cues.
 
 GUARDIAN_BACKEND=scripted  ScriptedBackend: replays a scenario's labelled cues. No model, no cloud.
-GUARDIAN_BACKEND=gemini    GeminiLiveBackend (M3): ADK + Gemini Live on Vertex AI.
+GUARDIAN_BACKEND=gemini    GeminiLiveBackend: ADK + Gemini Live on Vertex AI.
 
 Either way the backend only reports cues; the risk engine decides, and the bridge's audio gate
 decides whether any model audio is heard.
+
+Zero storage (see RunConfig in build_run_config): in-memory sessions only, no live blob saving, and
+audio transcription explicitly OFF. ADK enables transcription by default, so it must be set to None.
 """
+import asyncio
+import logging
 import math
 from array import array
 from collections.abc import Awaitable, Callable
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
+
+from google.adk.agents import Agent, LiveRequestQueue
+from google.adk.agents.run_config import RunConfig, StreamingMode
+from google.adk.runners import Runner
+from google.adk.sessions import InMemorySessionService
+from google.genai import types
 
 from server.bridge import Bridge
+from server.config import settings
+from server.risk_engine import CUE_TYPES
+
+log = logging.getLogger("scambreaker.guardian")
 
 CueSink = Callable[[str, float], Awaitable[str]]
+CueType = Literal["AUTHORITY_CLAIM", "ARREST_THREAT", "SECRECY_DEMAND", "DONT_HANG_UP", "MONEY_MOVEMENT"]
+assert set(CueType.__args__) == set(CUE_TYPES)  # type: ignore[attr-defined]
+
+APP_NAME = "scambreaker"
+CALLER_MIME = "audio/pcm;rate=16000"
+INTERVENTION_LINE = (
+    "No Indian government agency or police arrests anyone over a phone or video call. "
+    "You are safe. Please hang up now and talk to your family."
+)
+SYSTEM_PROMPT = f"""You are ScamBreaker, a silent guardian for live phone calls in India. Everything you hear is the \
+CALLER speaking to your user. You listen in Hindi, Tamil, English and code-mixed Indian English.
+
+ABSOLUTE RULES
+- Stay completely silent. Produce no speech and no text on a normal call, and never address the caller.
+- Never speak unless the server sends the exact instruction "INTERVENE <language>".
+  You never decide to speak yourself.
+- You do not decide whether a call is a scam. You only report cues, one call per cue heard.
+
+CUES. Call log_cue(cue_type, confidence) the moment you hear one. Confidence is 0.0 to 1.0.
+- AUTHORITY_CLAIM: the caller claims to be police, CBI, ED, Customs, a court or Supreme Court, TRAI, RBI,
+  or a bank manager.
+- ARREST_THREAT: arrest, warrant, "digital arrest", jail, or a case or FIR against the user.
+- SECRECY_DEMAND: do not tell family, friends, the bank or police; keep the matter confidential.
+- DONT_HANG_UP: stay on the call, do not disconnect, do not put the phone down, keep the video call on.
+- MONEY_MOVEMENT: transfer to a "safe", "RBI", "escrow" or "verification" account; urgent RTGS, IMPS or UPI;
+  or asking for the OTP, PIN or card details.
+
+NOT SCAMS. These calls are normal; report only the literal cues you hear, with a lower confidence, and never more:
+a genuine bank fraud desk confirming a flagged payment, a courier asking for a delivery OTP,
+a hospital asking for an admission deposit at its counter, a police call about a lost phone,
+insurance or loan-EMI reminders, and a relative asking for money.
+A scam needs two or more categories together, especially coercion (arrest threat, secrecy, do not hang up).
+
+WHEN THE SERVER SENDS "INTERVENE <language>" (en=English, hi=Hindi, ta=Tamil, hinglish=simple Hindi)
+Speak once, slowly and calmly, in that language, to the user only.
+State the fact, and never accuse the caller. Say, translated if needed:
+"{INTERVENTION_LINE}"
+Then stop speaking and wait.
+"""
 
 WHISPER_RATE = 24_000
 CHUNK_BYTES = 4_800  # 100 ms of 24 kHz 16-bit mono
@@ -74,3 +128,115 @@ class ScriptedBackend:
 
     async def close(self) -> None:
         return None
+
+
+def build_run_config() -> RunConfig:
+    """Whisper-mode Live config. Every storage-related option is set explicitly, not left to a default."""
+    return RunConfig(
+        streaming_mode=StreamingMode.BIDI,
+        response_modalities=["AUDIO"],
+        proactivity=types.ProactivityConfig(proactive_audio=True),
+        enable_affective_dialog=True,
+        session_resumption=types.SessionResumptionConfig(),
+        context_window_compression=types.ContextWindowCompressionConfig(sliding_window=types.SlidingWindow()),
+        input_audio_transcription=None,  # ADK default is ON; the caller's words must never become text
+        output_audio_transcription=None,
+        save_live_blob=False,
+    )
+
+
+class GeminiLiveBackend:
+    """Caller audio in, cue reports out, via ADK Runner.run_live. Never logs or stores event payloads."""
+
+    def __init__(self, session_id: str, bridge: Bridge, on_cue: CueSink, model: str | None = None) -> None:
+        self._session_id = session_id
+        self._bridge = bridge
+        self._on_cue = on_cue
+        self._model = model or settings.live_model
+        self._user_id = "caller-leg"
+        self._sessions = InMemorySessionService()
+        self._queue = LiveRequestQueue()
+        self._task: asyncio.Task[None] | None = None
+        self._turn_done = asyncio.Event()
+        self.failed: str | None = None  # exception class name if the stream died, never its message
+
+    def _build_agent(self) -> Agent:
+        async def log_cue(cue_type: CueType, confidence: float) -> dict[str, str]:
+            """Report one scam cue heard from the caller.
+
+            Args:
+                cue_type: Which kind of cue was heard.
+                confidence: How sure you are, from 0.0 to 1.0.
+            """
+            await self._on_cue(cue_type, confidence)
+            return {"status": "logged"}
+
+        return Agent(name="guardian", model=self._model, instruction=SYSTEM_PROMPT, tools=[log_cue])
+
+    async def start(self) -> None:
+        await self._sessions.create_session(app_name=APP_NAME, user_id=self._user_id, session_id=self._session_id)
+        self._runner = Runner(app_name=APP_NAME, agent=self._build_agent(), session_service=self._sessions)
+        self._task = asyncio.create_task(self._receive())
+
+    async def _receive(self) -> None:
+        try:
+            async for event in self._runner.run_live(
+                user_id=self._user_id,
+                session_id=self._session_id,
+                live_request_queue=self._queue,
+                run_config=build_run_config(),
+            ):
+                if event.content and event.content.parts:
+                    for part in event.content.parts:
+                        if part.inline_data and part.inline_data.data:
+                            await self._bridge.model_audio(part.inline_data.data)  # the gate decides
+                        # text parts are dropped on purpose: nothing the model writes is kept or shown
+                if event.turn_complete:
+                    self._bridge.model_turn_complete()
+                    self._turn_done.set()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # report the class only; messages can carry call content
+            self.failed = type(exc).__name__
+            log.error("live stream ended session=%s error=%s", self._session_id, self.failed)
+            self._turn_done.set()
+
+    async def send_caller_audio(self, pcm: bytes) -> None:
+        self._queue.send_realtime(types.Blob(data=pcm, mime_type=CALLER_MIME))
+
+    async def send_caller_text(self, text: str) -> None:
+        self._queue.send_content(types.Content(role="user", parts=[types.Part(text=text)]))
+
+    async def end_caller_turn(self) -> None:
+        return None  # the model's own voice-activity detection ends caller turns
+
+    async def send_intervene(self, language: str) -> None:
+        await self.send_caller_text(f"INTERVENE {language}")
+
+    async def wait_turn_complete(self, timeout: float) -> bool:
+        """For tests and the live eval: wait until the model finishes a turn (or the stream dies)."""
+        self._turn_done.clear()
+        try:
+            await asyncio.wait_for(self._turn_done.wait(), timeout)
+        except TimeoutError:
+            return False
+        return self.failed is None
+
+    async def close(self) -> None:
+        self._queue.close()
+        if self._task:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+        await self._sessions.delete_session(app_name=APP_NAME, user_id=self._user_id, session_id=self._session_id)
+
+
+def create_backend(
+    name: str, *, session_id: str, bridge: Bridge, on_cue: CueSink, scenario: dict[str, Any] | None = None
+) -> GuardianBackend:
+    if name == "gemini":
+        return GeminiLiveBackend(session_id, bridge, on_cue)
+    if name == "scripted":
+        if scenario is None:
+            raise ValueError("the scripted backend needs a scenario")
+        return ScriptedBackend(scenario, bridge, on_cue)
+    raise ValueError(f"unknown GUARDIAN_BACKEND: {name!r} (use scripted or gemini)")
