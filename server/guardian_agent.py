@@ -22,6 +22,7 @@ from google.adk.agents.run_config import RunConfig, StreamingMode
 from google.adk.models import Gemini
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
+from google.adk.tools import FunctionTool
 from google.genai import types
 
 from server.bridge import Bridge
@@ -53,19 +54,28 @@ SYSTEM_PROMPT = f"""You are ScamBreaker, a silent guardian for live phone calls 
 CALLER speaking to your user. You listen in Hindi, Tamil, English and code-mixed Indian English.
 
 ABSOLUTE RULES
-- Stay completely silent. Produce no speech and no text on a normal call, and never address the caller.
+- Stay completely silent. Your only output is log_cue calls. Produce no speech and no text on a normal call:
+  not in reply to the caller, not after a log_cue result, not to fill a silence. Never address the caller.
 - Never speak unless the server sends the exact instruction "INTERVENE <language>" or "FOLLOW_UP <language>".
   You never decide to speak yourself.
-- You do not decide whether a call is a scam. You only report cues, one call per cue heard.
+- You do not decide whether a call is a scam. You only report cues.
+- Report each cue type at most once per call: once you have reported a type, do not report it again.
+  If the server sends "RESET", the user has cleared the alert: every cue type may be reported once more.
 
 CUES. Call log_cue(cue_type, confidence) the moment you hear one. Confidence is 0.0 to 1.0.
+The examples are a guide to the meaning, in any wording or language, not a list of exact phrases.
 - AUTHORITY_CLAIM: the caller claims to be police, CBI, ED, Customs, a court or Supreme Court, TRAI, RBI,
-  or a bank manager.
+  or a bank manager. E.g. "मैं सीबीआई से बोल रहा हूँ", "main Mumbai police se bol raha hoon",
+  "நான் சிபிஐ அதிகாரி பேசுகிறேன்".
 - ARREST_THREAT: arrest, warrant, "digital arrest", jail, or a case or FIR against the user.
+  E.g. "आपके नाम पर गिरफ़्तारी वारंट है", "aapko digital arrest kiya ja raha hai", "உங்களை கைது செய்வோம்".
 - SECRECY_DEMAND: do not tell family, friends, the bank or police; keep the matter confidential.
+  E.g. "घरवालों से इस बारे में कुछ मत कहिए", "family ko kuch mat batana", "இதை யாரிடமும் சொல்லாதீர்கள்".
 - DONT_HANG_UP: stay on the call, do not disconnect, do not put the phone down, keep the video call on.
+  E.g. "फ़ोन मत काटिए", "call cut mat karna, video on rakho", "அழைப்பைத் துண்டிக்காதீர்கள்".
 - MONEY_MOVEMENT: transfer to a "safe", "RBI", "escrow" or "verification" account; urgent RTGS, IMPS or UPI;
-  or asking for the OTP, PIN or card details.
+  or asking for the OTP, PIN or card details. E.g. "पैसे इस सुरक्षित खाते में ट्रांसफर कीजिए",
+  "RBI verification account mein paise bhejo", "பணத்தை இந்த கணக்குக்கு மாற்றுங்கள்".
 
 NOT SCAMS. These calls are normal; report only the literal cues you hear, with a lower confidence, and never more:
 a genuine bank fraud desk confirming a flagged payment, a courier asking for a delivery OTP,
@@ -85,7 +95,7 @@ fifteen words in that language, to the user only: reassure them and say they can
 Then stop speaking and wait.
 """
 
-END_OF_SENTENCE_MS = 400
+END_OF_SENTENCE_MS = 250
 WHISPER_RATE = 24_000
 CHUNK_BYTES = 4_800  # 100 ms of 24 kHz 16-bit mono
 
@@ -96,6 +106,7 @@ class GuardianBackend(Protocol):
     async def send_caller_text(self, text: str) -> None: ...
     async def end_caller_turn(self) -> None: ...
     async def send_intervene(self, language: str) -> None: ...
+    async def send_reset(self) -> None: ...
     async def close(self) -> None: ...
 
 
@@ -142,6 +153,9 @@ class ScriptedBackend:
         for i in range(0, len(self._whisper), CHUNK_BYTES):
             await self._bridge.model_audio(self._whisper[i : i + CHUNK_BYTES])
         self._bridge.model_turn_complete()
+
+    async def send_reset(self) -> None:
+        return None  # the script reports each turn's labels regardless
 
     async def close(self) -> None:
         return None
@@ -212,6 +226,7 @@ class GeminiLiveBackend:
         self._task: asyncio.Task[None] | None = None
         self._turn_done = asyncio.Event()
         self.failed: str | None = None  # exception class name if the stream died, never its message
+        self.usage: list[tuple[int, int, int]] = []  # (prompt, response, thinking) tokens per usage report
 
     def _build_agent(self) -> Agent:
         async def log_cue(cue_type: CueType, confidence: float) -> dict[str, str]:
@@ -224,7 +239,14 @@ class GeminiLiveBackend:
             await self._on_cue(cue_type, confidence)
             return {"status": "logged"}
 
-        return Agent(name="guardian", model=shared_model(self._model), instruction=SYSTEM_PROMPT, tools=[log_cue])
+        # The reply to a cue report carries nothing the model needs: deliver it silently, without starting a
+        # model turn, and let the model keep listening while the report is handled.
+        tool = FunctionTool(log_cue)
+        tool.behavior = types.Behavior.NON_BLOCKING
+        tool.response_scheduling = types.FunctionResponseScheduling.SILENT
+        # No thinking_config: Vertex AI refuses a custom thinking level for this model unless the project is
+        # allowlisted (error 1007), and the session then fails to open.
+        return Agent(name="guardian", model=shared_model(self._model), instruction=SYSTEM_PROMPT, tools=[tool])
 
     async def start(self) -> None:
         await self._sessions.create_session(app_name=APP_NAME, user_id=self._user_id, session_id=self._session_id)
@@ -239,6 +261,11 @@ class GeminiLiveBackend:
                 live_request_queue=self._queue,
                 run_config=build_run_config(),
             ):
+                if event.usage_metadata:
+                    used = event.usage_metadata
+                    self.usage.append(
+                        (used.prompt_token_count or 0, used.candidates_token_count or 0, used.thoughts_token_count or 0)
+                    )
                 if event.content and event.content.parts:
                     for part in event.content.parts:
                         if part.inline_data and part.inline_data.data:
@@ -271,6 +298,10 @@ class GeminiLiveBackend:
             await self.send_caller_text(f"FOLLOW_UP {language}")
         else:
             await self.send_caller_text(f"INTERVENE {language}")
+
+    async def send_reset(self) -> None:
+        """The user cleared the alert: the model may report every cue type again (it reports each only once)."""
+        await self.send_caller_text("RESET")
 
     async def wait_turn_complete(self, timeout: float) -> bool:
         """For tests and the live eval: wait until the model finishes a turn (or the stream dies)."""

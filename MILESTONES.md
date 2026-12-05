@@ -447,7 +447,38 @@ One-device ("solo") tests: the device's audio goes to the guardian as caller aud
 
 ## M8: Zero-storage proof and docs
 
-**Status: not started.**
+**Status: in progress.** `scripts/run_live_eval.py` is done (below); the canary scan and docs are not started.
+
+### Eval runner and first tuning pass (done)
+`python scripts/run_live_eval.py [--backend scripted|gemini] [--scenario ID] [--out FILE]`. It runs the 20 labelled
+calls through the real pipeline (real-time audio fixtures, the real bridge, engine and tools) and reports detection,
+intervention, warning and spoken false alarms, cue recall against the labels, cue lag (end of the labelled sentence to
+the report), speak lag (end of the sentence that makes the labels call for speech to the intervention), tool calls
+and repeats, model audio the gate dropped, and token counts. A stream that dies is reported as failed, not as misses.
+Output is ids, cue types and numbers only.
+
+One Gemini run each (`gemini-3.8-live`, asia-south1), so single-run noise applies. Synthetic voices and scripts:
+these numbers do not prove real-world accuracy.
+
+| Metric | Before | After |
+|---|---|---|
+| Detection / intervention on 10 scams | 100% / 100% | 100% / 100% |
+| Warning / spoken false alarms on 10 genuine | 0% / 0% | 0% / 0% |
+| Scam cues reported (of 34 labelled) | 30 | 32 |
+| Median cue lag | 1125 ms | 1110 ms |
+| Median speak lag | 1132 ms | 1024 ms |
+| Tool calls (repeats) | 39 (4) | 39 (1) |
+| Model audio dropped by the gate | 377 chunks | 146 chunks (none on scam calls) |
+| Prompt / response tokens | 79.7k / 3.1k | 73.0k / 2.2k |
+
+Changes: `log_cue` is `NON_BLOCKING` with `SILENT` response scheduling, so a cue report no longer starts a model turn;
+the prompt says report each cue type once (the server sends `RESET` after "Not a scam" so it may report again) and
+never answer the caller or a tool result; example phrases per cue in Hindi, Hinglish and Tamil (checked not to copy
+any eval line); sentence end 400 → 250 ms (no measurable change in cue lag).
+Tried and dropped: thinking budget 0. Vertex AI refuses it for this project (error 1007, not allowlisted), and the
+session fails to open. The model does think (4.6k thinking tokens over 20 calls).
+Kept the warning rule (score ≥ 40). The scripted run warns on 3 genuine calls because their labels carry cues at
+full confidence; Gemini warned on none. A stricter rule would cost `scam_rbi_escrow` its early warning.
 
 ### Files
 - `scripts/verify_zero_storage.py`: runs scenarios that contain canary words, then scans:

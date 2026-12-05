@@ -85,6 +85,7 @@ class SessionTools:
         self.bank = bank
         self.engine = engine or RiskEngine(session_id)
         self.intervene: Intervener | None = None  # set once the guardian backend exists
+        self.reset_guardian: Callable[[], Awaitable[None]] | None = None  # lets it report every cue type again
         self.warned = False
         self.intervened = False
         self.max_score = 0
@@ -167,6 +168,8 @@ class SessionTools:
         self.warned = self.intervened = False
         self.outcome = "user_stopped"
         log.info("reset session=%s", self.session_id)
+        if self.reset_guardian is not None:
+            await self.reset_guardian()
         await self._push_risk()
 
     async def hangup(self) -> None:

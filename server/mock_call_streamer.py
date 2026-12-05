@@ -147,6 +147,7 @@ async def build_call(
     )
     bridge.guardian = guardian
     tools.intervene = guardian.send_intervene
+    tools.reset_guardian = guardian.send_reset
     await repo.start_session(session_id, user_id)
     await guardian.start()
     return ActiveCall(session_id, scenario, backend_name, channel, bridge, tools, guardian, caller_leg, fixtures_dir)

@@ -48,7 +48,7 @@ def test_caller_speech_does_not_interrupt_the_guardian():
 
 def test_sentences_end_after_a_short_pause():
     detection = build_run_config().realtime_input_config.automatic_activity_detection
-    assert detection.silence_duration_ms == 400
+    assert detection.silence_duration_ms == 250
     assert detection.end_of_speech_sensitivity == types.EndSensitivity.END_SENSITIVITY_HIGH
 
 
@@ -109,11 +109,41 @@ async def test_log_cue_tool_schema_is_enum_constrained():
     backend = GeminiLiveBackend("s1", Bridge("s1", FakeLeg(), FakeLeg()), on_cue=_never_called)
     agent = backend._build_agent()
     [tool] = agent.tools
-    declaration = FunctionTool(tool)._get_declaration()
+    declaration = tool._get_declaration()
     assert declaration.name == "log_cue"
     properties = declaration.parameters_json_schema["properties"]
     assert set(properties["cue_type"]["enum"]) == set(CUE_TYPES)
     assert properties["confidence"]["type"] == "number"
+
+
+async def test_cue_reports_do_not_start_a_model_turn():
+    backend = GeminiLiveBackend("s1", Bridge("s1", FakeLeg(), FakeLeg()), on_cue=_never_called)
+    [tool] = backend._build_agent().tools
+    assert isinstance(tool, FunctionTool)
+    assert tool.behavior == types.Behavior.NON_BLOCKING
+    assert tool.response_scheduling == types.FunctionResponseScheduling.SILENT
+
+
+def test_prompt_reports_each_cue_once_until_reset():
+    assert "at most once per call" in SYSTEM_PROMPT and '"RESET"' in SYSTEM_PROMPT
+
+
+async def test_gemini_is_told_when_the_user_clears_the_alert():
+    backend, _, _, sent = await _gemini_backend(None)
+    await backend.send_reset()
+    assert sent == ["RESET"]
+
+
+async def test_user_stop_resets_the_guardian():
+    call = await make_call(scenario("scam_digital_arrest_cbi"))
+    resets: list[bool] = []
+
+    async def reset() -> None:
+        resets.append(True)
+
+    call.tools.reset_guardian = reset
+    await call.tools.user_stop()
+    assert resets == [True]
 
 
 async def _never_called(cue_type: str, confidence: float) -> str:
