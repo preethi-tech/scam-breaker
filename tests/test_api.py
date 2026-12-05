@@ -23,7 +23,8 @@ def run_call(client: TestClient, scenario_id: str, **params) -> tuple[list[dict]
     query = "&".join(f"{k}={v}" for k, v in options.items())
     events: list[dict] = []
     frames: list[bytes] = []
-    with client.websocket_connect(f"/ws/ui/{session_id}") as ui:
+    token = params.get("token")
+    with client.websocket_connect(f"/ws/ui/{session_id}" + (f"?token={token}" if token else "")) as ui:
         with client.websocket_connect(f"/ws/mock-call/{scenario_id}?{query}") as call:
             while call.receive_json()["type"] != "done":
                 pass
@@ -130,3 +131,59 @@ def test_cors_allows_localhost_only(client):
     bad = client.get("/healthz", headers={"Origin": "https://evil.example"})
     assert ok.headers.get("access-control-allow-origin") == "http://localhost:5173"
     assert "access-control-allow-origin" not in bad.headers
+
+
+# ---- sign-in and ownership ----
+
+TOKENS = {"tok-alice": "alice", "tok-bob": "bob"}
+
+
+async def fake_verify(token: str) -> str:
+    return TOKENS[token]
+
+
+@pytest.fixture
+def secure(tmp_path):
+    app = create_app(fixtures_dir=tmp_path, auth_required=True, verify_token=fake_verify)
+    with TestClient(app) as c:
+        yield c
+
+
+def as_user(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def test_rest_needs_a_valid_token(secure):
+    assert secure.get("/api/me/summary").status_code == 401
+    assert secure.get("/api/me/summary", headers=as_user("forged")).status_code == 401
+    assert secure.get("/api/me/summary", headers=as_user("tok-alice")).status_code == 200
+    assert secure.get("/healthz").status_code == 200 and secure.get("/api/scenarios").status_code == 200
+
+
+def test_websockets_need_a_valid_token(secure):
+    from starlette.websockets import WebSocketDisconnect
+
+    for path in ("/ws/ui/s1", "/ws/mock-call/scam_customs_parcel?backend=scripted", "/ws/ui/s1?token=forged"):
+        with pytest.raises(WebSocketDisconnect) as closed, secure.websocket_connect(path) as ws:
+            ws.receive_json()
+        assert closed.value.code == 4401
+
+
+def test_users_cannot_see_or_delete_each_others_data(secure):
+    _, _, session_id = run_call(secure, "scam_digital_arrest_cbi", token="tok-alice")
+    alice, bob = as_user("tok-alice"), as_user("tok-bob")
+    assert secure.get(f"/api/report/{session_id}", headers=bob).status_code == 404
+    assert secure.get(f"/api/report/{session_id}", headers=alice).status_code == 200
+    assert secure.get("/api/me/summary", headers=bob).json()["cue_count"] == 0
+    assert secure.delete("/api/me/data", headers=bob).json() == {"sessions": 0, "cue_logs": 0, "alerts": 0}
+    assert secure.get("/api/me/summary", headers=alice).json()["cue_count"] == 5
+
+
+def test_a_user_cannot_attach_to_another_users_call(secure):
+    from starlette.websockets import WebSocketDisconnect
+
+    with secure.websocket_connect("/ws/ui/shared?token=tok-alice"):
+        intruder = secure.websocket_connect("/ws/ui/shared?token=tok-bob")
+        with pytest.raises(WebSocketDisconnect) as closed, intruder as ws:
+            ws.receive_json()
+        assert closed.value.code == 4401

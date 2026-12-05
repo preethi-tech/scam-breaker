@@ -16,8 +16,8 @@ Project: `hackathon-prototype-516715` · Region: `asia-south1` (Cloud Run, Fires
 | M2 | Bridge, audio gate, whisper routing, tools, in-memory repository, ScriptedBackend | Done. 32 tests green. | see git log |
 | M3 | Guardian backend: Gemini Live via ADK (scripted part done in M2) | Done. 3 cloud smoke tests green. | see git log |
 | M4 | Mock call streamer and fixtures | Done. Audio fixtures generated; Gemini tested on speech. | `4c2ab7a` |
-| M5 | (partial) FastAPI app, mock bank, REST, WebSockets | Next: Firestore repository, auth, emulator tests | |
-| M6 | (partial) React app | Test console built: four screens, light | |
+| M5 | FastAPI app, Firestore repository, auth, mock bank, REST, emulator tests | Done. 15 emulator tests green. | see git log |
+| M6 | React app | Test console built (four screens). Next: Firebase anonymous sign-in, polish | |
 | M7 | Infra and deploy files (deploy run by the user) | Not started | |
 | M8 | Zero-storage proof, privacy and demo docs | Not started | |
 
@@ -232,83 +232,35 @@ Six synthetic calls show the pipeline works on speech in all three languages. Th
 
 ---
 
-## M5: FastAPI app, Firestore repository, mock bank, REST, emulator tests
+## M5: FastAPI app, Firestore repository, auth, mock bank, REST, emulator tests
 
-**Status: not started.** Needs Node and Java (installed) and the Firestore emulator.
+**Status: done.** 67 offline tests pass (Firestore variants skip without the emulator); 15 repository and API tests pass on the Firestore emulator; ruff clean.
 
-### Files
-| File | Responsibility |
-|---|---|
-| `server/main.py` | FastAPI app; WebSockets; REST; `/healthz`; CORS |
-| `server/auth.py` (new, small) | Verifies Firebase ID tokens with `firebase-admin`; skipped when `AUTH_REQUIRED=false` |
-| `server/firestore_repository.py` | `FirestoreRepository` (async client) |
-| `server/mock_bank_api.py` | `APIRouter`: `POST /mock-bank/alerts`, `GET /mock-bank/alerts` (in memory) |
-| `infra/firestore.rules` | Deny all client reads and writes, with an explanatory comment |
-| `infra/firestore.indexes.json` | Empty index list, or indexes needed by queries |
-| `infra/enable_ttl.sh` | The three `gcloud firestore fields ttls update expireAt ...` commands. Documented, not run. |
-| `firebase.json`, `.firebaserc` | Hosting and Firestore config, emulator on port 8081 |
-| `tests/test_firestore_emulator.py` | Emulator tests, marked for emulator use |
-
-### Design
-
-**WebSockets**
-- `/ws/mock-call/{scenario_id}?language=...&backend=...`: starts a mock call and streams both legs.
-- `/ws/ui/{session_id}`: sends JSON events `{type: risk|cue|warning|intervention|alert|ended|caller_audio, ...}`, plus binary frames: caller audio (16 kHz) tagged with a one-byte prefix, and whisper audio (24 kHz) tagged with a different prefix. Receives `{type: stop|not_a_scam|hangup}`.
-
-**REST**
-- `GET /api/me/summary`: `{audio_stored: "none", transcript_stored: "none", cue_count, alert_count}`.
-- `GET/POST /api/trusted-contacts`.
-- `GET /api/alerts/{id}`.
-- `GET /api/report/{session_id}`.
-- `GET/PUT /api/me/profile`.
-- `DELETE /api/me/data`: deletes `cue_logs`, `alerts` and `sessions` for the user; returns counts; does not rely on TTL.
-- `GET /healthz`.
-
-**Auth**
-- The app sends a Firebase ID token. The backend verifies it. When `AUTH_REQUIRED=false`, a fixed local user id is used.
-- Anonymous sign-in, per the setup guide.
-
-**CORS**
-- Allowed origins: the Firebase Hosting domains (`*.web.app`, `*.firebaseapp.com`) and `http://localhost:5173`.
-
-**Firestore**
-- Top-level collections: `users`, `trusted_contacts`, `sessions`, `cue_logs`, `alerts`.
-- Every document in `sessions`, `cue_logs` and `alerts` has `expireAt = now + RETENTION_DAYS`.
-- `sessions` stores only `max_risk_score`, `outcome`, `started_at`, `ended_at`, `expireAt`.
-- `cue_logs` stores only `{session_id, cue_type, timestamp, expireAt}`.
-- `FirestoreRepository` implements the same protocol as the in-memory one. `REPOSITORY=memory|firestore`.
-
-**Rules**
-- `allow read, write: if false;` with a comment: only the backend, using the Admin SDK and ADC, touches Firestore.
-
-### Tasks
-1. Write `FirestoreRepository` against the emulator. Run the shared repository contract tests against both implementations (one parametrised test file).
-2. Write `main.py` routes; test with FastAPI `TestClient` and `REPOSITORY=memory`.
-3. Write the mock bank router and test it.
-4. Write auth with a flag; test both paths.
-5. Write rules, indexes, `enable_ttl.sh` and `firebase.json`.
-6. Start the emulator: `firebase emulators:start --only firestore`; run emulator tests with `FIRESTORE_EMULATOR_HOST=localhost:8081`.
+### As built
+- `server/repository.py`: `FirestoreRepository` (async) beside `InMemoryRepository`, same contract. `create_repository()` selects with `REPOSITORY=memory|firestore`.
+  - Top-level collections; `expireAt = now + RETENTION_DAYS` on sessions, cue_logs and alerts; cue logs hold exactly four fields.
+  - Delete Everything: finds the user's sessions, their cue logs (in chunks of 30 for Firestore's `in` limit) and alerts, then deletes in batches of 400. Immediate; does not rely on TTL. Profile and contacts are kept.
+  - Ending a session that was deleted mid-call does not recreate it.
+  - No composite indexes needed (cue logs sorted in code).
+  - **Bug found and fixed:** the async Firestore client must be created inside the running event loop. Created at import time (as `app = create_app()` does) it failed with `CancelledError`. It is now created on first use.
+- `server/main.py`: Firebase ID-token auth (`firebase-admin`, verification off the event loop). REST uses `Authorization: Bearer`; WebSockets use `?token=` because browsers cannot set headers on them, and close with code 4401 on failure. `AUTH_REQUIRED=false` maps everything to one local user. Every report, alert, UI channel and stop/hang-up message is checked against its owner.
+- `infra/firestore.rules` (deny all client access, with the reason), `infra/firestore.indexes.json` (empty), `infra/enable_ttl.sh` (the three TTL commands, not run), `firebase.json` (Firestore rules and indexes, Hosting from `web/dist` with SPA rewrite, emulator on 8081), `.firebaserc`.
 
 ### Tests
+- `tests/test_repository.py`: 7 contract tests, each run on memory and on the emulator (minimal fields, `expireAt`, ordering, alert round trip, profile whitelist, per-user contacts, Delete Everything with 35 sessions, no resurrection), plus a full call and Delete Everything through a real uvicorn server on the emulator.
+- `tests/test_api.py` (+4): REST and WebSockets need a valid token; users cannot read each other's reports, see each other's counts, delete each other's data, or attach to each other's call.
 
-| Test | Type | Asserts |
-|---|---|---|
-| `test_repository_contract[memory]` and `[firestore]` | Offline / emulator | Same behaviour from both implementations |
-| `test_delete_everything_removes_all_user_data` | Emulator | After the call, collections are empty for that user; counts match |
-| `test_expireAt_set_on_all_retained_docs` | Emulator | Every retained document has `expireAt` in the future |
-| `test_healthz` | Offline | 200 OK |
-| `test_summary_reports_none_for_audio_and_transcript` | Offline | Fields show `none` |
-| `test_profile_roundtrip` | Offline | PUT then GET returns the same profile |
-| `test_mock_bank_post_then_get` | Offline | Alert posted is returned by GET |
-| `test_websocket_ui_receives_events_in_order` | Offline | Events arrive in order |
-| `test_cors_allows_only_listed_origins` | Offline | Disallowed origin gets no CORS header |
+### Running the emulator on this machine
+`firebase-tools` 15 needs Java 21; Java 17 is installed. Until Java 21 is installed, use the older CLI:
+```powershell
+npx -y firebase-tools@13 emulators:start --only firestore --project demo-scambreaker
+$env:FIRESTORE_EMULATOR_HOST = "localhost:8081"
+.\.venv\Scripts\python.exe -m pytest tests	est_repository.py
+```
 
-### Acceptance (spec)
-- Emulator tests green; Delete Everything works.
-
-### Risks
-- Firestore emulator first-run setup. Mitigation: `firebase setup:emulators:firestore` once.
-- Async Firestore client and tests. Mitigation: `pytest-asyncio` in auto mode (already configured).
+### Not done here
+- Web app does not sign in yet (M6); it works with `AUTH_REQUIRED=false`.
+- Rules and TTL not deployed: those change the cloud project and need approval (M7).
 
 ---
 

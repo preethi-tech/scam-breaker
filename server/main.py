@@ -1,45 +1,58 @@
-"""ScamBreaker API. Local development build: in-memory repository, one anonymous local user, no auth yet.
+"""ScamBreaker API (FastAPI).
 
-WebSockets
+WebSockets (sign-in token as ?token=..., because browsers cannot set headers on a WebSocket)
   /ws/ui/{session_id}               events (JSON) and audio (binary: tag byte + PCM) to the app;
                                     receives {type: stop | not_a_scam | hangup}
   /ws/mock-call/{scenario_id}       starts a mock call and runs it to the end; query: session_id, backend,
                                     pace, show_script, realtime
-REST: /healthz /api/scenarios /api/me/summary /api/me/profile /api/me/data /api/trusted-contacts /api/alerts/{id}
-      /api/report/{session_id} /mock-bank/alerts
+REST (Authorization: Bearer <Firebase ID token>)
+  /healthz /api/scenarios /api/me/summary /api/me/profile /api/me/data /api/trusted-contacts /api/alerts/{id}
+  /api/report/{session_id} /mock-bank/alerts
+
+Auth: Firebase anonymous sign-in; the backend verifies the ID token with firebase-admin. AUTH_REQUIRED=false
+(local runs) maps every request to one local user. Every session, alert and report is checked against its owner.
 """
 import asyncio
 import contextlib
 import logging
 import uuid
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from server import logging_filter, mock_bank_api
 from server.config import settings
-from server.mock_call_streamer import (
-    FIXTURES_DIR,
-    ActiveCall,
-    UiChannel,
-    finish_call,
-    run_scenario,
-    start_call,
-)
-from server.repository import InMemoryRepository, Repository
+from server.mock_call_streamer import FIXTURES_DIR, ActiveCall, UiChannel, finish_call, run_scenario, start_call
+from server.repository import Repository, create_repository
 from server.scenarios import SCENARIOS, scenario_summary
 
 logging_filter.install()
 log = logging.getLogger("scambreaker.api")
 
 LOCAL_USER = "local"
+WS_UNAUTHORIZED = 4401
 ALLOWED_ORIGINS = (
     r"https?://(localhost|127\.0\.0\.1)(:\d+)?"
     r"|https://hackathon-prototype-516715\.(web\.app|firebaseapp\.com)"
 )
+
+TokenVerifier = Callable[[str], Awaitable[str]]  # ID token -> uid; raises if invalid
+
+
+async def verify_firebase_token(token: str) -> str:
+    import firebase_admin
+    from firebase_admin import auth
+
+    try:
+        firebase_admin.get_app()
+    except ValueError:
+        firebase_admin.initialize_app(options={"projectId": settings.project})
+    claims = await asyncio.to_thread(auth.verify_id_token, token)
+    return str(claims["uid"])
 
 
 class Profile(BaseModel):
@@ -54,10 +67,52 @@ class Contact(BaseModel):
     relation: str = ""
 
 
-def create_app(repo: Repository | None = None, fixtures_dir: Path = FIXTURES_DIR) -> FastAPI:
-    repo = repo or InMemoryRepository()
-    channels: dict[str, UiChannel] = {}
+def create_app(
+    repo: Repository | None = None,
+    fixtures_dir: Path = FIXTURES_DIR,
+    auth_required: bool | None = None,
+    verify_token: TokenVerifier = verify_firebase_token,
+) -> FastAPI:
+    repo = repo or create_repository()
+    require_auth = settings.auth_required if auth_required is None else auth_required
+    channels: dict[str, tuple[UiChannel, str]] = {}  # session id -> (channel, owner uid)
     calls: dict[str, ActiveCall] = {}
+
+    async def uid_from_token(token: str | None) -> str:
+        if not require_auth:
+            return LOCAL_USER
+        if not token:
+            raise HTTPException(401, "sign-in required")
+        try:
+            return await verify_token(token)
+        except Exception as exc:
+            log.info("token rejected error=%s", type(exc).__name__)
+            raise HTTPException(401, "invalid sign-in token") from exc
+
+    async def current_user(authorization: Annotated[str | None, Header()] = None) -> str:
+        token = authorization[7:].strip() if authorization and authorization.startswith("Bearer ") else None
+        return await uid_from_token(token)
+
+    User = Annotated[str, Depends(current_user)]
+
+    async def ws_user(ws: WebSocket, token: str | None) -> str | None:
+        """Accept the socket, then return the uid, or close it with 4401 if sign-in fails."""
+        await ws.accept()
+        try:
+            return await uid_from_token(token)
+        except HTTPException as exc:
+            await ws.close(code=WS_UNAUTHORIZED, reason=str(exc.detail))
+            return None
+
+    def channel_for(session_id: str, uid: str) -> UiChannel | None:
+        channel, owner = channels.setdefault(session_id, (UiChannel(), uid))
+        return channel if owner == uid else None
+
+    def owned_call(session_id: str, uid: str) -> ActiveCall:
+        call = calls.get(session_id)
+        if call is None or call.tools.user_id != uid:
+            raise HTTPException(404, "session not found (it may have been deleted)")
+        return call
 
     app = FastAPI(title="ScamBreaker")
     app.add_middleware(
@@ -66,16 +121,21 @@ def create_app(repo: Repository | None = None, fixtures_dir: Path = FIXTURES_DIR
     app.include_router(mock_bank_api.router)
 
     @app.get("/healthz")
-    async def healthz() -> dict[str, str]:
-        return {"status": "ok", "guardian_backend": settings.guardian_backend, "repository": "memory"}
+    async def healthz() -> dict[str, Any]:
+        return {
+            "status": "ok",
+            "guardian_backend": settings.guardian_backend,
+            "repository": type(repo).__name__,
+            "auth_required": require_auth,
+        }
 
     @app.get("/api/scenarios")
     async def scenarios() -> list[dict[str, Any]]:
         return [scenario_summary(s) for s in SCENARIOS]
 
     @app.get("/api/me/summary")
-    async def summary() -> dict[str, Any]:
-        counts = await repo.counts(LOCAL_USER)
+    async def summary(user: User) -> dict[str, Any]:
+        counts = await repo.counts(user)
         return {
             "audio_stored": "none",
             "transcript_stored": "none",
@@ -85,46 +145,49 @@ def create_app(repo: Repository | None = None, fixtures_dir: Path = FIXTURES_DIR
         }
 
     @app.get("/api/me/profile")
-    async def get_profile() -> dict[str, str]:
-        return {**Profile().model_dump(), **await repo.get_profile(LOCAL_USER)}
+    async def get_profile(user: User) -> dict[str, str]:
+        return {**Profile().model_dump(), **await repo.get_profile(user)}
 
     @app.put("/api/me/profile")
-    async def put_profile(profile: Profile) -> dict[str, str]:
-        return {**Profile().model_dump(), **await repo.put_profile(LOCAL_USER, profile.model_dump())}
+    async def put_profile(profile: Profile, user: User) -> dict[str, str]:
+        return {**Profile().model_dump(), **await repo.put_profile(user, profile.model_dump())}
 
     @app.delete("/api/me/data")
-    async def delete_everything() -> dict[str, int]:
-        counts = await repo.delete_user_data(LOCAL_USER)
-        for session_id in [k for k, c in calls.items() if c.finished]:
+    async def delete_everything(user: User) -> dict[str, int]:
+        counts = await repo.delete_user_data(user)
+        for session_id in [k for k, c in calls.items() if c.finished and c.tools.user_id == user]:
             del calls[session_id]
         return counts
 
     @app.get("/api/trusted-contacts")
-    async def list_contacts() -> list[dict[str, Any]]:
-        return await repo.list_trusted_contacts(LOCAL_USER)
+    async def list_contacts(user: User) -> list[dict[str, Any]]:
+        return await repo.list_trusted_contacts(user)
 
     @app.post("/api/trusted-contacts", status_code=201)
-    async def add_contact(contact: Contact) -> dict[str, Any]:
-        return await repo.add_trusted_contact(LOCAL_USER, contact.model_dump())
+    async def add_contact(contact: Contact, user: User) -> dict[str, Any]:
+        return await repo.add_trusted_contact(user, contact.model_dump())
 
     @app.get("/api/alerts/{alert_id}")
-    async def get_alert(alert_id: str) -> dict[str, Any]:
+    async def get_alert(alert_id: str, user: User) -> dict[str, Any]:
         alert = await repo.get_alert(alert_id)
-        if alert is None or alert["user_id"] != LOCAL_USER:
+        if alert is None or alert["user_id"] != user:
             raise HTTPException(404, "alert not found")
         return {**alert, "created_at": alert["created_at"].isoformat(), "expireAt": alert["expireAt"].isoformat()}
 
     @app.get("/api/report/{session_id}")
-    async def get_report(session_id: str) -> dict[str, str]:
-        call = calls.get(session_id)
-        if call is None:
-            raise HTTPException(404, "session not found (it may have been deleted)")
+    async def get_report(session_id: str, user: User) -> dict[str, str]:
+        call = owned_call(session_id, user)
         return {"session_id": session_id, "report": await call.tools.draft_report()}
 
     @app.websocket("/ws/ui/{session_id}")
-    async def ws_ui(ws: WebSocket, session_id: str) -> None:
-        await ws.accept()
-        channel = channels.setdefault(session_id, UiChannel())
+    async def ws_ui(ws: WebSocket, session_id: str, token: str | None = None) -> None:
+        uid = await ws_user(ws, token)
+        if uid is None:
+            return
+        channel = channel_for(session_id, uid)
+        if channel is None:
+            await ws.close(code=WS_UNAUTHORIZED, reason="not your session")
+            return
 
         async def pump() -> None:
             while (item := await channel.queue.get()) is not None:
@@ -138,7 +201,7 @@ def create_app(repo: Repository | None = None, fixtures_dir: Path = FIXTURES_DIR
             while True:
                 message = await ws.receive_json()
                 call = calls.get(session_id)
-                if call is None or call.finished:
+                if call is None or call.finished or call.tools.user_id != uid:
                     continue
                 match message.get("type"):
                     case "stop" | "not_a_scam":
@@ -164,17 +227,20 @@ def create_app(repo: Repository | None = None, fixtures_dir: Path = FIXTURES_DIR
         pace: float = 1.0,
         show_script: bool = True,
         realtime: bool = True,
+        token: str | None = None,
     ) -> None:
-        await ws.accept()
+        uid = await ws_user(ws, token)
+        if uid is None:
+            return
         scenario = next((s for s in SCENARIOS if s["id"] == scenario_id), None)
         backend = backend or settings.guardian_backend
         session_id = session_id or uuid.uuid4().hex
-        if scenario is None or backend not in {"scripted", "gemini"} or session_id in calls:
-            await ws.send_json({"type": "error", "message": "unknown scenario or backend, or session already exists"})
+        channel = channel_for(session_id, uid)
+        if scenario is None or backend not in {"scripted", "gemini"} or session_id in calls or channel is None:
+            await ws.send_json({"type": "error", "message": "unknown scenario or backend, or session not available"})
             await ws.close()
             return
-        channel = channels.setdefault(session_id, UiChannel())
-        call = await start_call(session_id, scenario, backend, LOCAL_USER, repo, channel, fixtures_dir)
+        call = await start_call(session_id, scenario, backend, uid, repo, channel, fixtures_dir)
         calls[session_id] = call
         await ws.send_json({"type": "started", "session_id": session_id})
         try:

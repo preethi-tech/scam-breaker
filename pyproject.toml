@@ -10,5 +10,8 @@ testpaths = ["tests"]
 pythonpath = ["."]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-markers = ["cloud: touches real Google Cloud; run with -m cloud"]
+markers = [
+    "cloud: touches real Google Cloud; run with -m cloud",
+    "emulator: needs the Firestore emulator (FIRESTORE_EMULATOR_HOST); skipped when it is not set",
+]
 addopts = "-m 'not cloud'"

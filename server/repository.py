@@ -147,3 +147,137 @@ class InMemoryRepository:
         for k in session_ids:
             del self.sessions[k]
         return {"sessions": len(session_ids), "cue_logs": len(cue_ids), "alerts": len(alert_ids)}
+
+
+class FirestoreRepository:
+    """Async Firestore with the same shape as InMemoryRepository.
+
+    Only the backend touches Firestore (Admin access through ADC; client rules deny everything). Uses the emulator
+    when FIRESTORE_EMULATOR_HOST is set. Collections are top-level because TTL does not reach subcollections.
+    """
+
+    IN_QUERY_LIMIT = 30  # Firestore's maximum for an "in" filter
+    BATCH_LIMIT = 400  # below Firestore's 500 writes per batch
+
+    def __init__(self, project: str | None = None, retention_days: int = settings.retention_days) -> None:
+        self._project = project or settings.project or None
+        self._client: Any = None
+        self.retention = timedelta(days=retention_days)
+
+    @property
+    def db(self) -> Any:
+        # Created on first use, inside the running event loop: an async gRPC client made at import time
+        # (as `app = create_app()` would) is bound to the wrong loop and fails with CancelledError.
+        if self._client is None:
+            from google.cloud import firestore
+
+            self._client = firestore.AsyncClient(project=self._project)
+        return self._client
+
+    def _where(self, collection: str, field: str, op: str, value: Any) -> Any:
+        from google.cloud.firestore_v1.base_query import FieldFilter
+
+        return self.db.collection(collection).where(filter=FieldFilter(field, op, value))
+
+    async def start_session(self, session_id: str, user_id: str) -> None:
+        now = utcnow()
+        await self.db.collection("sessions").document(session_id).set({
+            "user_id": user_id,
+            "max_risk_score": 0,
+            "outcome": "in_progress",
+            "started_at": now,
+            "ended_at": None,
+            "expireAt": now + self.retention,
+        })
+
+    async def end_session(self, session_id: str, max_risk_score: int, outcome: str) -> None:
+        from google.api_core.exceptions import NotFound
+
+        try:  # the user may have deleted everything during the call: do not recreate the session
+            await self.db.collection("sessions").document(session_id).update(
+                {"max_risk_score": max_risk_score, "outcome": outcome, "ended_at": utcnow()}
+            )
+        except NotFound:
+            pass
+
+    async def add_cue_log(self, session_id: str, cue_type: str) -> None:
+        now = utcnow()
+        await self.db.collection("cue_logs").document(uuid.uuid4().hex).set(
+            {"session_id": session_id, "cue_type": cue_type, "timestamp": now, "expireAt": now + self.retention}
+        )
+
+    async def session_cue_logs(self, session_id: str) -> list[dict[str, Any]]:
+        # Sorted here, not in the query, so no composite index is needed.
+        logs = [d.to_dict() async for d in self._where("cue_logs", "session_id", "==", session_id).stream()]
+        return sorted(logs, key=lambda d: d["timestamp"])
+
+    async def add_alert(self, user_id: str, session_id: str, summary: str, cue_types: list[str]) -> str:
+        now = utcnow()
+        alert_id = uuid.uuid4().hex
+        await self.db.collection("alerts").document(alert_id).set({
+            "user_id": user_id,
+            "session_id": session_id,
+            "summary": summary,
+            "cue_types": list(cue_types),
+            "created_at": now,
+            "expireAt": now + self.retention,
+        })
+        return alert_id
+
+    async def get_alert(self, alert_id: str) -> dict[str, Any] | None:
+        snap = await self.db.collection("alerts").document(alert_id).get()
+        return {"id": alert_id, **snap.to_dict()} if snap.exists else None
+
+    async def get_profile(self, user_id: str) -> dict[str, str]:
+        snap = await self.db.collection("users").document(user_id).get()
+        return snap.to_dict() if snap.exists else {}
+
+    async def put_profile(self, user_id: str, profile: dict[str, str]) -> dict[str, str]:
+        clean = {k: str(profile[k])[:100] for k in PROFILE_FIELDS if profile.get(k)}
+        await self.db.collection("users").document(user_id).set(clean)
+        return dict(clean)
+
+    async def list_trusted_contacts(self, user_id: str) -> list[dict[str, Any]]:
+        query = self._where("trusted_contacts", "user_id", "==", user_id)
+        return [{"id": d.id, **d.to_dict()} async for d in query.stream()]
+
+    async def add_trusted_contact(self, user_id: str, contact: dict[str, str]) -> dict[str, Any]:
+        contact_id = uuid.uuid4().hex
+        doc = {"user_id": user_id, **{k: str(contact.get(k, ""))[:100] for k in CONTACT_FIELDS}}
+        await self.db.collection("trusted_contacts").document(contact_id).set(doc)
+        return {"id": contact_id, **doc}
+
+    async def _refs(self, collection: str, field: str, values: list[str]) -> list[Any]:
+        refs = []
+        for i in range(0, len(values), self.IN_QUERY_LIMIT):
+            query = self._where(collection, field, "in", values[i : i + self.IN_QUERY_LIMIT])
+            refs += [d.reference async for d in query.stream()]
+        return refs
+
+    async def _user_refs(self, user_id: str) -> dict[str, list[Any]]:
+        sessions = [d.reference async for d in self._where("sessions", "user_id", "==", user_id).stream()]
+        cue_logs = await self._refs("cue_logs", "session_id", [r.id for r in sessions])
+        alerts = [d.reference async for d in self._where("alerts", "user_id", "==", user_id).stream()]
+        return {"sessions": sessions, "cue_logs": cue_logs, "alerts": alerts}
+
+    async def counts(self, user_id: str) -> dict[str, int]:
+        return {k: len(v) for k, v in (await self._user_refs(user_id)).items()}
+
+    async def delete_user_data(self, user_id: str) -> dict[str, int]:
+        """Delete Everything: immediate batched deletes, does not rely on TTL. Profile and contacts are kept."""
+        refs = await self._user_refs(user_id)
+        everything = refs["cue_logs"] + refs["alerts"] + refs["sessions"]
+        for i in range(0, len(everything), self.BATCH_LIMIT):
+            batch = self.db.batch()
+            for ref in everything[i : i + self.BATCH_LIMIT]:
+                batch.delete(ref)
+            await batch.commit()
+        return {k: len(v) for k, v in refs.items()}
+
+
+def create_repository(kind: str = settings.repository) -> Repository:
+    if kind == "memory":
+        return InMemoryRepository()
+    if kind == "firestore":
+        return FirestoreRepository()
+    raise ValueError(f"unknown REPOSITORY: {kind!r} (use memory or firestore)")
