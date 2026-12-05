@@ -4,6 +4,7 @@ import asyncio
 import pytest
 from conftest import FakeLeg, make_call, scenario
 from google.adk.tools import FunctionTool
+from google.genai import types
 
 from server.bridge import WHISPER, Bridge
 from server.guardian_agent import (
@@ -38,6 +39,11 @@ def test_run_config_stores_nothing():
     assert cfg.input_audio_transcription is None
     assert cfg.output_audio_transcription is None
     assert cfg.save_live_blob is False
+
+
+def test_caller_speech_does_not_interrupt_the_guardian():
+    cfg = build_run_config()
+    assert cfg.realtime_input_config.activity_handling == types.ActivityHandling.NO_INTERRUPTION
 
 
 def test_run_config_whisper_mode_and_long_call_support():

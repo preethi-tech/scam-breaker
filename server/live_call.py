@@ -1,0 +1,97 @@
+"""A live two-device call: real voices from two browsers, the same routing as a phone bridge would use.
+
+The protected user opens the app and gets a six-digit room code; the "caller" (a teammate playing the
+scammer) joins with it from another device. Each side streams its microphone as 16 kHz PCM.
+- Caller audio goes through `Bridge.caller_audio`: to the guardian and, unless on hold, to the user.
+- User audio goes through `Bridge.user_audio`: to the caller only, never to the guardian.
+- The whisper reaches only the user. The caller's screen learns only that the call is on hold.
+Nothing is recorded: audio passes through in memory, as in a mock call.
+"""
+import asyncio
+import contextlib
+from pathlib import Path
+from typing import Any
+
+from server.mock_call_streamer import (
+    FIXTURES_DIR,
+    FRAME_TAGS,
+    ActiveCall,
+    UiChannel,
+    announce,
+    build_call,
+    play_notice,
+)
+from server.repository import Repository
+
+LIVE_MAX_SECONDS = 600.0  # cost guard: Gemini Live bills by the minute, so a forgotten call ends itself
+TICK_SECONDS = 1.0
+
+
+class LiveCallerLeg:
+    """The caller's browser: audio frames (tag byte + PCM) and a few status events, in order."""
+
+    def __init__(self) -> None:
+        self.received: dict[str, int] = {}
+        self.queue: asyncio.Queue[dict[str, Any] | bytes | None] = asyncio.Queue()
+
+    async def write(self, kind: str, pcm: bytes) -> None:
+        self.received[kind] = self.received.get(kind, 0) + len(pcm)
+        await self.queue.put(bytes([FRAME_TAGS[kind]]) + pcm)
+
+    async def event(self, event: dict[str, Any]) -> None:
+        await self.queue.put(event)
+
+    def close(self) -> None:
+        self.queue.put_nowait(None)
+
+
+def caller_view(event: dict[str, Any]) -> dict[str, Any] | None:
+    """What the caller's screen may know: hold, resume and end. Never risk, cues or alerts."""
+    match event["type"]:
+        case "intervention":
+            return {"type": "hold"}
+        case "risk" if event["cooldown"] and event["score"] == 0:
+            return {"type": "resumed"}
+        case "ended":
+            return {"type": "ended"}
+    return None
+
+
+async def start_live_call(
+    session_id: str,
+    language: str,
+    backend_name: str,
+    user_id: str,
+    repo: Repository,
+    channel: UiChannel,
+    caller_leg: LiveCallerLeg,
+    fixtures_dir: Path = FIXTURES_DIR,
+) -> ActiveCall:
+    """fixtures_dir supplies the recorded notice (and the scripted whisper used by offline tests)."""
+    scenario = {"id": "live", "language": language, "turns": []}
+    call = await build_call(session_id, scenario, backend_name, user_id, repo, channel, caller_leg, fixtures_dir)
+
+    async def mirror(event: dict[str, Any]) -> None:
+        if (shown := caller_view(event)) is not None:
+            await caller_leg.event(shown)
+
+    channel.listeners.append(mirror)
+    await announce(call, "mic")
+    await play_notice(call)
+    return call
+
+
+async def watch_live_call(call: ActiveCall, max_seconds: float = LIVE_MAX_SECONDS) -> str:
+    """Wait until either side hangs up or the cost cap is reached. Reports a dead guardian stream once."""
+    reported = False
+    waited = 0.0
+    while waited < max_seconds:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(call.hangup_requested.wait(), TICK_SECONDS)
+            return "hangup"
+        waited += TICK_SECONDS
+        failed = getattr(call.guardian, "failed", None)
+        if failed and not reported:
+            reported = True
+            await call.channel.event({"type": "error", "message": f"guardian stream stopped ({failed})"})
+    return "time_limit"

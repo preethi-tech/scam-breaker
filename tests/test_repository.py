@@ -111,7 +111,7 @@ async def test_ending_a_deleted_session_does_not_recreate_it(repo):
 @pytest.mark.emulator
 async def test_full_call_and_delete_everything_on_firestore(tmp_path):
     """A real uvicorn server in this test's event loop (the async Firestore client is bound to one loop)."""
-    app = create_app(repo=emulator_repo(), fixtures_dir=tmp_path)
+    app = create_app(repo=emulator_repo(), fixtures_dir=tmp_path, auth_required=False)
     server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning"))
     serving = asyncio.create_task(server.serve())
     while not server.started:

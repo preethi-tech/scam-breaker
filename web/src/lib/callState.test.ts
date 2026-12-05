@@ -20,6 +20,17 @@ describe("call state", () => {
     expect(intervened.warning).toBe(false);
   });
 
+  it("shows the live room code until the caller joins", () => {
+    const waiting = reducer(
+      reducer(initialState, { type: "connecting", sessionId: "s", scenarioId: "live", backend: "gemini" }),
+      { type: "room", code: "123456" },
+    );
+    expect([waiting.phase, waiting.roomCode]).toEqual(["connecting", "123456"]);
+    const started: UiEvent = { type: "started", session_id: "s", scenario_id: "live", backend: "gemini", language: "en", turns: 0, input: "mic" };
+    const live = reducer(waiting, started);
+    expect([live.phase, live.input]).toEqual(["running", "mic"]);
+  });
+
   it("returns to calm when the user stops the call", () => {
     const hot = run([risk(90), { type: "intervention", state: "started", language: "en" }]);
     const stopped = run([risk(0, true)], hot);

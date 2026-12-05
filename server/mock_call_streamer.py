@@ -12,16 +12,16 @@ import contextlib
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
-from server.bridge import CALLER_AUDIO, NOTICE, WHISPER, Bridge
+from server.bridge import CALLER_AUDIO, NOTICE, USER_AUDIO, WHISPER, Bridge, Leg
 from server.guardian_agent import INTERVENTION_LANGUAGE, GeminiLiveBackend, GuardianBackend, create_backend
 from server.mock_bank_api import send_alert
 from server.repository import Repository
 from server.tools import SessionTools
 
 FIXTURES_DIR = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
-FRAME_TAGS = {CALLER_AUDIO: 1, WHISPER: 2, NOTICE: 3}  # first byte of every binary frame sent to the UI
+FRAME_TAGS = {CALLER_AUDIO: 1, WHISPER: 2, NOTICE: 3, USER_AUDIO: 4}  # first byte of every binary frame
 CALLER_RATE = 16_000
 CHUNK_BYTES = CALLER_RATE * 2 // 10  # 100 ms of 16 kHz 16-bit mono
 TRAILING_SILENCE = b"\x00\x00" * CALLER_RATE  # 1 s, so the model's voice-activity detection ends the turn
@@ -44,13 +44,19 @@ def read_fixture(path: Path) -> bytes | None:
 
 
 class UiChannel:
-    """Events and audio for one UI client. Buffers until the client connects, then drains in order."""
+    """Events and audio for one UI client. Buffers until the client connects, then drains in order.
+
+    `listeners` also see every event; a live call uses one to tell the caller's screen about the hold.
+    """
 
     def __init__(self) -> None:
         self.queue: asyncio.Queue[dict[str, Any] | bytes | None] = asyncio.Queue()
+        self.listeners: list[Callable[[dict[str, Any]], Awaitable[None]]] = []
 
     async def event(self, event: dict[str, Any]) -> None:
         await self.queue.put(event)
+        for listener in self.listeners:
+            await listener(event)
 
     async def audio(self, kind: str, pcm: bytes) -> None:
         await self.queue.put(bytes([FRAME_TAGS[kind]]) + pcm)
@@ -67,6 +73,10 @@ class UiLeg:
 
     async def write(self, kind: str, pcm: bytes) -> None:
         await self._channel.audio(kind, pcm)
+
+
+class CountingLeg(Leg, Protocol):
+    received: dict[str, int]  # bytes per audio kind, so the UI can show what reached the caller
 
 
 class MockCallerLeg:
@@ -88,7 +98,7 @@ class ActiveCall:
     bridge: Bridge
     tools: SessionTools
     guardian: GuardianBackend
-    caller_leg: MockCallerLeg
+    caller_leg: CountingLeg
     fixtures_dir: Path
     hangup_requested: asyncio.Event = field(default_factory=asyncio.Event)
     finished: bool = False
@@ -107,7 +117,22 @@ async def start_call(
     channel: UiChannel,
     fixtures_dir: Path = FIXTURES_DIR,
 ) -> ActiveCall:
-    caller_leg = MockCallerLeg()
+    call = await build_call(session_id, scenario, backend_name, user_id, repo, channel, MockCallerLeg(), fixtures_dir)
+    await announce(call, "audio" if has_audio(fixtures_dir, scenario) else "text")
+    return call
+
+
+async def build_call(
+    session_id: str,
+    scenario: dict[str, Any],
+    backend_name: str,
+    user_id: str,
+    repo: Repository,
+    channel: UiChannel,
+    caller_leg: CountingLeg,
+    fixtures_dir: Path,
+) -> ActiveCall:
+    """Wire bridge, tools and guardian for one call, record the session and start the guardian."""
     bridge = Bridge(session_id, caller_leg, UiLeg(channel))
     tools = SessionTools(session_id, user_id, scenario["language"], repo, channel.event, bridge, send_alert)
     whisper = read_fixture(fixtures_dir / f"intervention_{INTERVENTION_LANGUAGE[scenario['language']]}.pcm")
@@ -118,17 +143,20 @@ async def start_call(
     tools.intervene = guardian.send_intervene
     await repo.start_session(session_id, user_id)
     await guardian.start()
-    call = ActiveCall(session_id, scenario, backend_name, channel, bridge, tools, guardian, caller_leg, fixtures_dir)
-    await channel.event({
+    return ActiveCall(session_id, scenario, backend_name, channel, bridge, tools, guardian, caller_leg, fixtures_dir)
+
+
+async def announce(call: ActiveCall, input_mode: str) -> None:
+    """input_mode: audio (fixtures), text (injected lines) or mic (a live two-device call)."""
+    await call.channel.event({
         "type": "started",
-        "session_id": session_id,
-        "scenario_id": scenario["id"],
-        "backend": backend_name,
-        "language": scenario["language"],
-        "turns": len(scenario["turns"]),
-        "input": "audio" if has_audio(fixtures_dir, scenario) else "text",
+        "session_id": call.session_id,
+        "scenario_id": call.scenario["id"],
+        "backend": call.backend_name,
+        "language": call.scenario["language"],
+        "turns": len(call.scenario["turns"]),
+        "input": input_mode,
     })
-    return call
 
 
 async def wait_for_cues_to_settle(

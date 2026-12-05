@@ -2,7 +2,8 @@
 export type RiskLevel = "low" | "medium" | "high";
 
 export type UiEvent =
-  | { type: "started"; session_id: string; scenario_id: string; backend: string; language: string; turns: number; input: "audio" | "text" }
+  | { type: "room"; code: string }
+  | { type: "started"; session_id: string; scenario_id: string; backend: string; language: string; turns: number; input: "audio" | "text" | "mic" }
   | { type: "notice"; text: string; audio: boolean }
   | { type: "script_line"; n: number; of: number; speaker: "caller" | "user"; text: string }
   | { type: "risk"; score: number; level: RiskLevel; cues: string[]; cooldown: boolean }
@@ -18,6 +19,15 @@ export type UiEvent =
 export const FRAME_CALLER = 1; // 16 kHz caller audio
 export const FRAME_WHISPER = 2; // 24 kHz model audio, user only
 export const FRAME_NOTICE = 3; // 16 kHz "protection is active" notice
+export const FRAME_USER = 4; // 16 kHz protected user's voice, sent to the caller's device in a live call
+
+// What the caller's device is told in a live call: never risk, cues or alerts.
+export type CallerEvent =
+  | { type: "connected"; language: string }
+  | { type: "hold" }
+  | { type: "resumed" }
+  | { type: "ended" }
+  | { type: "error"; message: string };
 
 export const CUE_LABELS: Record<string, string> = {
   AUTHORITY_CLAIM: "Claims authority",

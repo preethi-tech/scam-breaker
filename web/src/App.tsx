@@ -1,17 +1,19 @@
 import { FirebaseError } from "firebase/app";
 import { useEffect, useState } from "react";
 import { useCall } from "./lib/useCall";
+import { Caller } from "./screens/Caller";
 import { FamilyAlert } from "./screens/FamilyAlert";
 import { LiveCall } from "./screens/LiveCall";
 import { Privacy } from "./screens/Privacy";
 import { Report } from "./screens/Report";
 import { hasFirebaseConfig, initializeFirebase } from "./firebase";
 
-const TABS = ["Live call", "Family alert", "Privacy", "Report"] as const;
+const TABS = ["Live call", "Family alert", "Privacy", "Report", "Caller"] as const;
 type Tab = (typeof TABS)[number];
+const JOIN_CODE = new URLSearchParams(window.location.search).get("join")?.replace(/\D/g, "").slice(0, 6) ?? "";
 
 export default function App() {
-  const [tab, setTab] = useState<Tab>("Live call");
+  const [tab, setTab] = useState<Tab>(JOIN_CODE ? "Caller" : "Live call");
   const [signIn, setSignIn] = useState<"pending" | "signed-in" | "signed-out" | "failed">("pending");
   const [signInError, setSignInError] = useState("");
   const call = useCall();
@@ -44,7 +46,7 @@ export default function App() {
     <div className="mx-auto max-w-3xl p-4">
       <header className="mb-4">
         <h1 className="text-3xl font-bold">ScamBreaker</h1>
-        <p className="text-slate-600">Test console. Mock calls only: no real phone call is analysed.</p>
+        <p className="text-slate-600">Prototype. Mock calls and live two-device demo calls; no phone network is involved.</p>
         <p className="text-sm text-slate-500">
           {signIn === "signed-in" ? "Signed in anonymously." : "Not signed in (no Firebase config)."}
         </p>
@@ -66,6 +68,7 @@ export default function App() {
       {tab === "Family alert" && <FamilyAlert state={call.state} />}
       {tab === "Privacy" && <Privacy refreshKey={call.state.phase} onDeleted={call.reset} />}
       {tab === "Report" && <Report state={call.state} />}
+      {tab === "Caller" && <Caller initialCode={JOIN_CODE} />}
     </div>
   );
 }

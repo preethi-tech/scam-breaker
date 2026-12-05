@@ -1,0 +1,168 @@
+"""Live two-device calls: routing, what the caller's screen may see, rooms and sockets. Scripted backend, no cloud."""
+import asyncio
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from server.bridge import CALLER_AUDIO, USER_AUDIO, WHISPER
+from server.live_call import LiveCallerLeg, caller_view, start_live_call, watch_live_call
+from server.main import create_app
+from server.mock_call_streamer import FRAME_TAGS, UiChannel, finish_call
+from server.repository import InMemoryRepository
+
+CALLER_PCM = b"\x11\x01" * 800  # 100 ms at 16 kHz
+USER_PCM = b"\x22\x02" * 800
+ESCALATE = [("AUTHORITY_CLAIM", 0.9), ("ARREST_THREAT", 0.9), ("SECRECY_DEMAND", 0.9)]  # 90: speak
+
+
+def drain(queue: asyncio.Queue) -> list:
+    items = []
+    while not queue.empty():
+        items.append(queue.get_nowait())
+    return items
+
+
+def frames(items: list, kind: str) -> list[bytes]:
+    return [i[1:] for i in items if isinstance(i, bytes) and i[0] == FRAME_TAGS[kind]]
+
+
+async def live(tmp_path):
+    channel, leg = UiChannel(), LiveCallerLeg()
+    call = await start_live_call("live1", "en", "scripted", "u1", InMemoryRepository(), channel, leg, tmp_path)
+    heard: list[bytes] = []
+    original = call.guardian.send_caller_audio
+
+    async def record(pcm: bytes) -> None:
+        heard.append(pcm)
+        await original(pcm)
+
+    call.guardian.send_caller_audio = record  # type: ignore[method-assign]
+    return call, channel, leg, heard
+
+
+async def test_live_routing_matches_the_phone_bridge(tmp_path):
+    call, channel, leg, heard = await live(tmp_path)
+    await call.bridge.caller_audio(CALLER_PCM)
+    await call.bridge.user_audio(USER_PCM)
+    to_user, to_caller = drain(channel.queue), drain(leg.queue)
+    assert heard == [CALLER_PCM], "the guardian hears the caller"
+    assert frames(to_user, CALLER_AUDIO) == [CALLER_PCM], "the user hears the caller"
+    assert frames(to_caller, USER_AUDIO) == [USER_PCM], "the caller hears the user"
+    assert USER_PCM not in heard, "the user's voice never reaches the guardian"
+    started = next(e for e in to_user if isinstance(e, dict) and e["type"] == "started")
+    assert (started["input"], started["scenario_id"]) == ("mic", "live")
+
+
+async def test_whisper_reaches_the_user_only_and_the_caller_just_hears_a_hold(tmp_path):
+    call, channel, leg, _ = await live(tmp_path)
+    drain(channel.queue), drain(leg.queue)
+    for cue, confidence in ESCALATE:
+        await call.tools.log_cue(cue, confidence)
+    await call.bridge.caller_audio(CALLER_PCM)  # the scammer keeps talking during the hold
+    await call.bridge.user_audio(USER_PCM)
+    to_user, to_caller = drain(channel.queue), drain(leg.queue)
+    assert frames(to_user, WHISPER), "the user hears the whisper"
+    assert not frames(to_user, CALLER_AUDIO), "caller audio is muted toward the user on hold"
+    assert to_caller == [{"type": "hold"}], "the caller gets only the hold: no whisper, no risk, no cues, no audio"
+    assert WHISPER not in leg.received
+
+    await call.tools.user_stop()
+    assert drain(leg.queue) == [{"type": "resumed"}]
+    await finish_call(call)
+    assert drain(leg.queue) == [{"type": "ended"}]
+
+
+def test_caller_view_hides_everything_but_hold_resume_and_end():
+    hidden = [
+        {"type": "risk", "score": 55, "level": "medium", "cues": ["ARREST_THREAT"], "cooldown": False},
+        {"type": "cue", "cue_type": "ARREST_THREAT", "confidence": 0.9},
+        {"type": "warning", "score": 55},
+        {"type": "alert", "alert_id": "a", "summary": "s", "cue_types": [], "contacts": []},
+        {"type": "started", "input": "mic"},
+    ]
+    assert all(caller_view(e) is None for e in hidden)
+
+
+async def test_a_forgotten_call_ends_itself(tmp_path):
+    call, *_ = await live(tmp_path)
+    assert await watch_live_call(call, max_seconds=0.5) == "time_limit"
+    call.hangup_requested.set()
+    assert await watch_live_call(call) == "hangup"
+
+
+@pytest.fixture
+def client(tmp_path):
+    with TestClient(create_app(InMemoryRepository(), fixtures_dir=tmp_path, auth_required=False)) as c:
+        yield c
+
+
+def next_json(ws) -> dict:
+    while True:
+        message = ws.receive()
+        if message.get("text") is not None:
+            return json.loads(message["text"])
+
+
+def next_bytes(ws) -> bytes:
+    while True:
+        message = ws.receive()
+        if message.get("bytes") is not None:
+            return message["bytes"]
+
+
+def test_two_devices_talk_through_a_room(client):
+    with client.websocket_connect("/ws/ui/s1?live=1&backend=scripted&language=hi") as user:
+        room = next_json(user)
+        assert room["type"] == "room" and len(room["code"]) == 6 and room["code"].isdigit()
+        with client.websocket_connect(f"/ws/live-caller/{room['code']}") as caller:
+            assert next_json(caller) == {"type": "connected", "language": "hi"}
+            assert next_json(user)["type"] == "started"
+            caller.send_bytes(CALLER_PCM)
+            assert next_bytes(user) == bytes([FRAME_TAGS[CALLER_AUDIO]]) + CALLER_PCM
+            user.send_bytes(USER_PCM)
+            assert next_bytes(caller) == bytes([FRAME_TAGS[USER_AUDIO]]) + USER_PCM
+            caller.send_json({"type": "hangup"})
+            assert next_json(caller) == {"type": "ended"}
+        kinds = []
+        while (event := next_json(user))["type"] != "closed":
+            kinds.append(event["type"])
+        assert "ended" in kinds
+        assert event["mock_caller_received"] == {USER_AUDIO: len(USER_PCM)}, "the caller got the user's voice only"
+
+
+def test_a_room_code_works_once_and_unknown_codes_are_refused(client):
+    with client.websocket_connect("/ws/ui/s2?live=1&backend=scripted") as user:
+        code = next_json(user)["code"]
+        with client.websocket_connect(f"/ws/live-caller/{code}") as caller:
+            assert next_json(caller)["type"] == "connected"
+            with client.websocket_connect(f"/ws/live-caller/{code}") as intruder:
+                assert next_json(intruder)["type"] == "error"
+            caller.send_json({"type": "hangup"})
+    with client.websocket_connect("/ws/live-caller/000000") as stranger:
+        assert next_json(stranger)["type"] == "error"
+
+
+def test_the_user_hanging_up_ends_the_live_call(client):
+    with client.websocket_connect("/ws/ui/s3?live=1&backend=scripted") as user:
+        code = next_json(user)["code"]
+        with client.websocket_connect(f"/ws/live-caller/{code}") as caller:
+            next_json(caller)
+            user.send_json({"type": "hangup"})
+            assert next_json(caller) == {"type": "ended"}
+
+
+def test_live_room_rejects_unknown_language_or_backend(client):
+    with client.websocket_connect("/ws/ui/s4?live=1&language=fr") as user:
+        assert next_json(user)["type"] == "error"
+    with client.websocket_connect("/ws/ui/s5?live=1&backend=other") as user:
+        assert next_json(user)["type"] == "error"
+
+
+def test_live_caller_needs_sign_in_when_auth_is_on(tmp_path):
+    app = create_app(InMemoryRepository(), fixtures_dir=tmp_path, auth_required=True)
+    with TestClient(app) as client, client.websocket_connect("/ws/live-caller/123456") as caller:
+        with pytest.raises(WebSocketDisconnect) as closed:
+            caller.receive_json()
+        assert closed.value.code == 4401

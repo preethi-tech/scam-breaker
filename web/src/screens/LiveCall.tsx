@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, type ScenarioInfo } from "../lib/api";
 import type { CallState } from "../lib/callState";
-import type { Backend } from "../lib/useCall";
+import type { Backend, LiveLanguage } from "../lib/useCall";
 import { BigButton, Banner } from "../components/Banner";
 import { CueBadges } from "../components/CueBadges";
 import { RiskMeter } from "../components/RiskMeter";
@@ -9,9 +9,22 @@ import { RiskMeter } from "../components/RiskMeter";
 interface Props {
   state: CallState;
   start: (scenarioId: string, backend: Backend, pace: number) => void;
+  startLive: (language: LiveLanguage) => void;
   send: (type: "stop" | "not_a_scam" | "hangup") => void;
   reset: () => void;
 }
+
+const LANGUAGES: [LiveLanguage, string][] = [
+  ["en", "English"],
+  ["hi", "Hindi"],
+  ["ta", "Tamil"],
+];
+
+const INPUT_LABELS = {
+  audio: "synthetic audio fixtures",
+  text: "text (no audio fixtures; run scripts/synthesize_scenarios.py)",
+  mic: "live microphones on two devices",
+};
 
 const FEATURED: [string, string][] = [
   ["Digital arrest scam", "scam_digital_arrest_cbi"],
@@ -20,13 +33,15 @@ const FEATURED: [string, string][] = [
   ["Courier OTP", "genuine_courier_otp"],
 ];
 
-export function LiveCall({ state, start, send, reset }: Props) {
+export function LiveCall({ state, start, startLive, send, reset }: Props) {
   const [scenarios, setScenarios] = useState<ScenarioInfo[]>([]);
   const [scenarioId, setScenarioId] = useState(FEATURED[0][1]);
   const [backend, setBackend] = useState<Backend>("scripted");
   const [pace, setPace] = useState(1.5);
+  const [language, setLanguage] = useState<LiveLanguage>("en");
   const [loadError, setLoadError] = useState<string | null>(null);
   const live = state.phase === "connecting" || state.phase === "running";
+  const waitingForCaller = state.phase === "connecting" && state.roomCode !== null;
 
   useEffect(() => {
     api.scenarios().then(setScenarios).catch(() => setLoadError("Cannot reach the backend at the configured address."));
@@ -35,6 +50,33 @@ export function LiveCall({ state, start, send, reset }: Props) {
   return (
     <div className="space-y-4">
       {loadError && <Banner tone="red" title={loadError}>Start it with: python -m uvicorn server.main:app --port 8080</Banner>}
+
+      <section className="space-y-3 rounded-xl border-2 border-blue-700 bg-white p-4" aria-label="Start a live protected call">
+        <h2 className="text-xl font-bold">Live call (two devices)</h2>
+        <p className="text-slate-700">
+          You are the protected person. A second device opens the <strong>Caller</strong> tab and joins with your code.
+          Real voices, real Gemini Live. Use earphones on both devices so the speakers do not echo.
+        </p>
+        <div className="flex flex-wrap items-center gap-3 text-lg">
+          <label>
+            Your language{" "}
+            <select className="rounded-lg border-2 border-slate-400 p-1" value={language} disabled={live} onChange={(e) => setLanguage(e.target.value as LiveLanguage)}>
+              {LANGUAGES.map(([code, name]) => (
+                <option key={code} value={code}>{name}</option>
+              ))}
+            </select>
+          </label>
+          <BigButton tone="primary" disabled={live} onClick={() => startLive(language)}>
+            Start protected call
+          </BigButton>
+        </div>
+        {waitingForCaller && (
+          <div className="rounded-xl bg-blue-50 p-4 text-center" role="status">
+            <p className="text-lg">Ask the caller to join with this code</p>
+            <p className="font-mono text-5xl font-bold tracking-widest text-blue-900">{state.roomCode}</p>
+          </div>
+        )}
+      </section>
 
       <section className="space-y-3 rounded-xl border-2 border-slate-300 bg-white p-4" aria-label="Start a mock call">
         <h2 className="text-xl font-bold">Mock call</h2>
@@ -86,11 +128,7 @@ export function LiveCall({ state, start, send, reset }: Props) {
       {state.phase !== "idle" && (
         <section className="space-y-4 rounded-xl border-2 border-slate-300 bg-white p-4" aria-label="Call status">
           {state.notice && <p className="text-lg font-semibold text-green-800">{state.notice}</p>}
-          {state.input && (
-            <p className="text-sm text-slate-600">
-              Input: {state.input === "audio" ? "synthetic audio fixtures" : "text (no audio fixtures; run scripts/synthesize_scenarios.py)"}
-            </p>
-          )}
+          {state.input && <p className="text-sm text-slate-600">Input: {INPUT_LABELS[state.input]}</p>}
           <RiskMeter score={state.score} level={state.level} />
           <CueBadges cues={state.cues} />
 

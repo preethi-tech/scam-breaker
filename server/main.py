@@ -2,9 +2,12 @@
 
 WebSockets (sign-in token as ?token=..., because browsers cannot set headers on a WebSocket)
   /ws/ui/{session_id}               events (JSON) and audio (binary: tag byte + PCM) to the app;
-                                    receives {type: stop | not_a_scam | hangup}
+                                    receives {type: stop | not_a_scam | hangup}. With ?live=1 it also opens a
+                                    live room (event {type: room, code}) and receives the user's mic as PCM.
   /ws/mock-call/{scenario_id}       starts a mock call and runs it to the end; query: session_id, backend,
                                     pace, show_script, realtime
+  /ws/live-caller/{code}            the caller's device in a live two-device call: sends mic PCM and
+                                    {type: hangup}; receives the user's voice, the notice and hold/resume/end
 REST (Authorization: Bearer <Firebase ID token>)
   /healthz /api/scenarios /api/me/summary /api/me/profile /api/me/data /api/trusted-contacts /api/alerts/{id}
   /api/report/{session_id} /mock-bank/alerts
@@ -14,7 +17,9 @@ Auth: Firebase anonymous sign-in; the backend verifies the ID token with firebas
 """
 import asyncio
 import contextlib
+import json
 import logging
+import secrets
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -26,6 +31,8 @@ from pydantic import BaseModel
 
 from server import logging_filter, mock_bank_api
 from server.config import settings
+from server.guardian_agent import INTERVENTION_LANGUAGE, warm_up
+from server.live_call import LiveCallerLeg, start_live_call, watch_live_call
 from server.mock_call_streamer import FIXTURES_DIR, ActiveCall, UiChannel, finish_call, run_scenario, start_call
 from server.repository import Repository, create_repository
 from server.scenarios import SCENARIOS, scenario_summary
@@ -41,6 +48,18 @@ ALLOWED_ORIGINS = (
 )
 
 TokenVerifier = Callable[[str], Awaitable[str]]  # ID token -> uid; raises if invalid
+BACKENDS = {"scripted", "gemini"}
+
+
+def client_message(message: dict[str, Any]) -> tuple[bytes | None, str | None]:
+    """A raw WebSocket message as (audio, control type). Malformed text is ignored, never echoed or logged."""
+    if message.get("bytes"):
+        return message["bytes"], None
+    try:
+        kind = json.loads(message.get("text") or "{}").get("type")
+    except (ValueError, AttributeError):
+        return None, None
+    return None, kind if isinstance(kind, str) else None
 
 
 async def verify_firebase_token(token: str) -> str:
@@ -72,11 +91,19 @@ def create_app(
     fixtures_dir: Path = FIXTURES_DIR,
     auth_required: bool | None = None,
     verify_token: TokenVerifier = verify_firebase_token,
+    warm_guardian: bool = False,
 ) -> FastAPI:
+    """warm_guardian: build the Gemini clients at startup so the first live call does not stall (production)."""
     repo = repo or create_repository()
     require_auth = settings.auth_required if auth_required is None else auth_required
     channels: dict[str, tuple[UiChannel, str]] = {}  # session id -> (channel, owner uid)
     calls: dict[str, ActiveCall] = {}
+    rooms: dict[str, tuple[str, str, str]] = {}  # live room code -> (session id, language, backend); one use
+
+    def new_room_code() -> str:
+        while (code := f"{secrets.randbelow(1_000_000):06d}") in rooms:
+            pass
+        return code
 
     async def uid_from_token(token: str | None) -> str:
         if not require_auth:
@@ -114,7 +141,16 @@ def create_app(
             raise HTTPException(404, "session not found (it may have been deleted)")
         return call
 
-    app = FastAPI(title="ScamBreaker")
+    @contextlib.asynccontextmanager
+    async def lifespan(_: FastAPI):  # type: ignore[no-untyped-def]
+        if warm_guardian:
+            try:
+                warm_up(settings.live_model)
+            except Exception as exc:  # the app still serves mock calls without Gemini
+                log.warning("guardian warm-up skipped error=%s", type(exc).__name__)
+        yield
+
+    app = FastAPI(title="ScamBreaker", lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware, allow_origin_regex=ALLOWED_ORIGINS, allow_methods=["*"], allow_headers=["*"]
     )
@@ -180,7 +216,14 @@ def create_app(
         return {"session_id": session_id, "report": await call.tools.draft_report()}
 
     @app.websocket("/ws/ui/{session_id}")
-    async def ws_ui(ws: WebSocket, session_id: str, token: str | None = None) -> None:
+    async def ws_ui(
+        ws: WebSocket,
+        session_id: str,
+        token: str | None = None,
+        live: bool = False,
+        language: str = "en",
+        backend: str = "gemini",
+    ) -> None:
         uid = await ws_user(ws, token)
         if uid is None:
             return
@@ -188,6 +231,15 @@ def create_app(
         if channel is None:
             await ws.close(code=WS_UNAUTHORIZED, reason="not your session")
             return
+        if live:
+            if language not in INTERVENTION_LANGUAGE or backend not in BACKENDS or session_id in calls:
+                await ws.send_json({"type": "error", "message": "unknown language or backend, or session in use"})
+                await ws.close()
+                channels.pop(session_id, None)
+                return
+            code = new_room_code()
+            rooms[code] = (session_id, language, backend)
+            await ws.send_json({"type": "room", "code": code})
 
         async def pump() -> None:
             while (item := await channel.queue.get()) is not None:
@@ -198,16 +250,17 @@ def create_app(
             await ws.close()
 
         async def listen() -> None:
-            while True:
-                message = await ws.receive_json()
+            while (message := await ws.receive())["type"] != "websocket.disconnect":
+                pcm, kind = client_message(message)
                 call = calls.get(session_id)
                 if call is None or call.finished or call.tools.user_id != uid:
                     continue
-                match message.get("type"):
-                    case "stop" | "not_a_scam":
-                        await call.tools.user_stop()
-                    case "hangup":
-                        call.hangup_requested.set()
+                if pcm is not None:
+                    await call.bridge.user_audio(pcm)  # to the caller only; never to the guardian
+                elif kind in ("stop", "not_a_scam"):
+                    await call.tools.user_stop()
+                elif kind == "hangup":
+                    call.hangup_requested.set()
 
         tasks = [asyncio.create_task(pump()), asyncio.create_task(listen())]
         try:
@@ -217,6 +270,69 @@ def create_app(
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
             channels.pop(session_id, None)
+            for code in [c for c, room in rooms.items() if room[0] == session_id]:
+                del rooms[code]
+            if (call := calls.get(session_id)) is not None and not call.finished:
+                call.hangup_requested.set()  # the user left: end the call rather than leave it running
+
+    @app.websocket("/ws/live-caller/{code}")
+    async def ws_live_caller(ws: WebSocket, code: str, token: str | None = None) -> None:
+        uid = await ws_user(ws, token)
+        if uid is None:
+            return
+        room = rooms.pop(code, None)
+        entry = channels.get(room[0]) if room else None
+        if room is None or entry is None or room[0] in calls:
+            await ws.send_json({"type": "error", "message": "no protected call is waiting with that code"})
+            await ws.close()
+            return
+        session_id, language, backend = room
+        channel, owner = entry
+        leg = LiveCallerLeg()
+        try:
+            call = await start_live_call(session_id, language, backend, owner, repo, channel, leg, fixtures_dir)
+        except Exception as exc:  # the class name only, as everywhere else
+            log.error("live call start failed session=%s error=%s", session_id, type(exc).__name__)
+            message = f"the guardian could not start ({type(exc).__name__})"
+            await channel.event({"type": "error", "message": message})
+            await ws.send_json({"type": "error", "message": message})
+            await ws.close()
+            return
+        calls[session_id] = call
+        await ws.send_json({"type": "connected", "language": language})
+
+        async def pump() -> None:
+            while (item := await leg.queue.get()) is not None:
+                if isinstance(item, bytes):
+                    await ws.send_bytes(item)
+                else:
+                    await ws.send_json(item)
+
+        async def listen() -> None:
+            while (message := await ws.receive())["type"] != "websocket.disconnect":
+                pcm, kind = client_message(message)
+                if pcm is not None:
+                    await call.bridge.caller_audio(pcm)  # to the guardian, and to the user unless on hold
+                elif kind == "hangup":
+                    return
+
+        sender = asyncio.create_task(pump())
+        enders = [asyncio.create_task(listen()), asyncio.create_task(watch_live_call(call))]
+        try:
+            done, _ = await asyncio.wait([sender, *enders], return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                if not task.cancelled() and (exc := task.exception()) is not None:
+                    log.error("live call failed session=%s error=%s", session_id, type(exc).__name__)
+        finally:
+            await finish_call(call)
+            leg.close()  # after finish_call, so the caller's screen still gets "ended"
+            for task in enders:
+                task.cancel()
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(sender, 2.0)
+            await asyncio.gather(*enders, return_exceptions=True)
+            with contextlib.suppress(Exception):
+                await ws.close()
 
     @app.websocket("/ws/mock-call/{scenario_id}")
     async def ws_mock_call(
@@ -259,4 +375,4 @@ def create_app(
     return app
 
 
-app = create_app()
+app = create_app(warm_guardian=True)

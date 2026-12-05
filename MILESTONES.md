@@ -346,6 +346,33 @@ Set `AUTH_REQUIRED=true` in `.env`, restart the backend, reload the app. The hea
 
 ---
 
+## Live two-device call (option B, added 5 Dec for the demo)
+
+Stands in for the deck's telephony bridge: two browsers instead of a phone number, with the same routing.
+
+### How it works
+- The protected user clicks **Start protected call** (Live call tab). `/ws/ui/{session}?live=1&language=..` opens a one-use six-digit room and carries the user's mic up as 16 kHz PCM.
+- A second device opens the **Caller** tab (or `?join=CODE`) and joins `/ws/live-caller/{code}`, streaming its mic.
+- Routing is the existing `Bridge`: caller audio → guardian and user; user audio → caller only; whisper → user only. The caller's screen gets only `hold`, `resumed` and `ended` (`server/live_call.py: caller_view`).
+- A call ends on either side's hang-up, the user closing the app, or a 10-minute cost cap.
+- Mic capture: `web/src/lib/mic.ts` (AudioWorklet, 100 ms chunks). Chrome or Edge; needs HTTPS or localhost; earphones on both devices.
+
+### Two fixes found by testing live with real Gemini
+1. **Barge-in cancelled cue reports.** On a live call the caller never stops talking, and by default new speech interrupts the model's turn, losing pending `log_cue` calls. `realtime_input_config.activity_handling = NO_INTERRUPTION` (verified in google-genai 3.7.0 and passed through by ADK 2.16.0). It also keeps the caller from cutting off the whisper.
+2. **Server-wide stall at each call start.** ADK built new API clients per call, and each loaded the TLS trust store synchronously (~1.1–1.5 s with every call frozen). One shared `Gemini` model object (`shared_model`) caches the clients, and `warm_up` builds them at startup. Measured: later calls 0.02–0.06 s worst stall; first call after start 0.5 s (was ~2 s, and 7.8 s end to end in uvicorn).
+
+### Verified (scripted harness playing both devices with the TTS recordings as mics; real Gemini; 5 Dec)
+| Call | Warning | Intervention | Whisper to user | Caller saw |
+|---|---|---|---|---|
+| Digital arrest, en (first call on a fresh server) | 12.3 s | 21.2 s | 7.4 s | hold, ended |
+| Digital arrest, en | 12.3 s | 20.8 s | 7.4 s | hold, ended |
+| Digital arrest, hi | 15.4 s | 15.4 s | 8.5 s | hold, ended |
+| Genuine bank fraud desk, en | none | none | none | ended |
+
+Not yet done: a real two-browser run with human voices.
+
+---
+
 ## M7: Infra and deploy files
 
 **Status: not started.** Deploy is run by the user after approval.

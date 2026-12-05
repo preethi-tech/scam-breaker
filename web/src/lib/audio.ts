@@ -1,6 +1,11 @@
-import { FRAME_CALLER, FRAME_NOTICE, FRAME_WHISPER } from "./events";
+import { FRAME_CALLER, FRAME_NOTICE, FRAME_USER, FRAME_WHISPER } from "./events";
 
-const RATES: Record<number, number> = { [FRAME_CALLER]: 16000, [FRAME_NOTICE]: 16000, [FRAME_WHISPER]: 24000 };
+const RATES: Record<number, number> = {
+  [FRAME_CALLER]: 16000,
+  [FRAME_NOTICE]: 16000,
+  [FRAME_WHISPER]: 24000,
+  [FRAME_USER]: 16000,
+};
 
 /** Plays PCM frames from the server back to back. Must be created from a click (browser autoplay rules). */
 export class FramePlayer {

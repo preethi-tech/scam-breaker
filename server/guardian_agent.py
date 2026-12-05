@@ -10,6 +10,7 @@ Zero storage (see RunConfig in build_run_config): in-memory sessions only, no li
 audio transcription explicitly OFF. ADK enables transcription by default, so it must be set to None.
 """
 import asyncio
+import functools
 import logging
 import math
 from array import array
@@ -18,6 +19,7 @@ from typing import Any, Literal, Protocol
 
 from google.adk.agents import Agent, LiveRequestQueue
 from google.adk.agents.run_config import RunConfig, StreamingMode
+from google.adk.models import Gemini
 from google.adk.runners import Runner
 from google.adk.sessions import InMemorySessionService
 from google.genai import types
@@ -148,10 +150,30 @@ def build_run_config() -> RunConfig:
         enable_affective_dialog=True,
         session_resumption=types.SessionResumptionConfig(),
         context_window_compression=types.ContextWindowCompressionConfig(sliding_window=types.SlidingWindow()),
+        # On a live call the caller never stops talking. By default new speech cancels the model's turn,
+        # including its pending log_cue calls, and would cut the whisper off. The guardian must not be interrupted.
+        realtime_input_config=types.RealtimeInputConfig(activity_handling=types.ActivityHandling.NO_INTERRUPTION),
         input_audio_transcription=None,  # ADK default is ON; the caller's words must never become text
         output_audio_transcription=None,
         save_live_blob=False,
     )
+
+
+@functools.cache
+def shared_model(name: str) -> Gemini:
+    """One model object per process. ADK caches its API clients on the model object (per event loop), and
+    building a client loads the TLS trust store synchronously. A fresh model per call froze the server for
+    about a second at every call start; a shared one pays that once."""
+    return Gemini(model=name)
+
+
+def warm_up(name: str) -> None:
+    """Build the shared model's two API clients now. Call from the server's event loop at startup: ADK caches
+    the clients per loop, so this moves a ~1.5 s stall from the first caller to before any traffic.
+    The attribute names are ADK 2.16 internals (pinned); a rename makes this fail loudly at startup, not calls."""
+    model = shared_model(name)
+    for attribute in ("api_client", "_live_api_client"):
+        getattr(model, attribute)
 
 
 class GeminiLiveBackend:
@@ -180,7 +202,7 @@ class GeminiLiveBackend:
             await self._on_cue(cue_type, confidence)
             return {"status": "logged"}
 
-        return Agent(name="guardian", model=self._model, instruction=SYSTEM_PROMPT, tools=[log_cue])
+        return Agent(name="guardian", model=shared_model(self._model), instruction=SYSTEM_PROMPT, tools=[log_cue])
 
     async def start(self) -> None:
         await self._sessions.create_session(app_name=APP_NAME, user_id=self._user_id, session_id=self._session_id)

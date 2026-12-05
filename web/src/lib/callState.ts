@@ -16,7 +16,8 @@ export interface CallState {
   sessionId: string | null;
   scenarioId: string | null;
   backend: string | null;
-  input: "audio" | "text" | null;
+  input: "audio" | "text" | "mic" | null;
+  roomCode: string | null; // live call: the code the caller's device joins with
   notice: string | null;
   score: number;
   level: RiskLevel;
@@ -38,6 +39,7 @@ export const initialState: CallState = {
   scenarioId: null,
   backend: null,
   input: null,
+  roomCode: null,
   notice: null,
   score: 0,
   level: "low",
@@ -57,7 +59,11 @@ export type Action = UiEvent | { type: "connecting"; sessionId: string; scenario
 
 function describe(e: UiEvent): string {
   switch (e.type) {
-    case "started": return `call started (${e.backend} guardian, ${e.input} input, ${e.turns} turns)`;
+    case "room": return `live room ${e.code} open; waiting for the caller`;
+    case "started":
+      return e.input === "mic"
+        ? `live call started (${e.backend} guardian, ${e.language})`
+        : `call started (${e.backend} guardian, ${e.input} input, ${e.turns} turns)`;
     case "notice": return `notice played to both legs${e.audio ? "" : " (text only, no fixture)"}`;
     case "script_line": return `${e.speaker} line ${e.n}/${e.of}`;
     case "risk": return `risk ${e.score} (${e.level})${e.cooldown ? " cooldown" : ""}`;
@@ -78,6 +84,8 @@ export function reducer(state: CallState, action: Action): CallState {
   }
   const next = { ...state, log: [...state.log, describe(action)] };
   switch (action.type) {
+    case "room":
+      return { ...next, roomCode: action.code };
     case "started":
       return { ...next, phase: "running", input: action.input };
     case "notice":
