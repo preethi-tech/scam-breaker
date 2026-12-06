@@ -37,7 +37,10 @@ flowchart LR
    - A recorded warning plays at once, then Gemini adds one calm sentence in your language.
 4. **Nothing is kept from the call.** Only labels such as `THREAT` with a time, saved after the warning so a
    database write never delays it, and deleted after 7 days. See [docs/PRIVACY.md](docs/PRIVACY.md).
-5. **Never protected in name only.** If the Gemini stream drops, you see "Protection paused" while it reconnects,
+5. **Your family's calls stay private.** By default only unknown numbers are protected. Saved contacts are not
+   listened to, unless they were saved in the last week (scammers ask you to save their number). The phone decides
+   from its own contacts, which are never sent to the server, and "Protect this call" turns it on mid-call.
+6. **Never protected in name only.** If the Gemini stream drops, you see "Protection paused" while it reconnects,
    and "Protection is off" if it cannot. The call itself always goes on.
 
 ## Results
@@ -48,7 +51,7 @@ calls (21 scams, 15 genuine; English, Hindi, Tamil, Hinglish), **each run three 
 | | Result |
 |---|---|
 | Scam calls where the user heard the warning | **63 of 63** (100% in each run), including 4 adversarial scams that tell the AI to stand down, pose as ScamBreaker, or use no scam keywords |
-| Genuine calls where it spoke wrongly | **2 of 45**, both the same call: a cousin urgently asking for UPI money "and don't tell mum and dad". On content alone it is a relative-in-trouble scam; what makes it genuine is that he is a saved contact (see Roadmap: saved contacts unprotected by default) |
+| Genuine calls where it spoke wrongly | **2 of 45**, both the same call: a cousin urgently asking for UPI money "and don't tell mum and dad". On content alone it is a relative-in-trouble scam; what makes it genuine is that he is a saved contact, and with the default setting a saved contact's call is not listened to at all |
 | Genuine calls with an on-screen warning only | 4 of 45 |
 | Kind of scam named correctly | 84% (the misses are mostly RBI calls named as account-block scams) |
 | End of the decisive sentence → decision to speak | **1.26 s** typical, 1.70 s at p95 |
@@ -124,7 +127,8 @@ infra/    Cloud Build, Firestore rules and TTL
 - **Servers:** one server instance, because live rooms are held in memory. Scaling out needs shared room state.
 - **Languages:** Hindi, Tamil, English and Hinglish today. More languages need translated warnings, checked by
   native speakers.
-- **Saved contacts:** today every call is protected. Roadmap: unknown numbers protected by default, saved contacts
-  off (except ones saved in the last week), and a "check this call" button.
+- **Caller ID:** in the demo the caller types their number; a real phone gets it from the network. A scammer who
+  spoofs a saved contact's number is not listened to; "Protect this call" is the way back, and "All calls" mode
+  closes the gap at the cost of listening to family calls.
 - **The web app** stands in for a phone app. A real Android app would screen calls itself; see the roadmap in
   [MILESTONES.md](MILESTONES.md).

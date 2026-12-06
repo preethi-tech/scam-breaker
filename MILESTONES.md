@@ -21,6 +21,7 @@ Project: `hackathon-prototype-516715` · Region: `asia-south1` (Cloud Run, Fires
 | M7 | Infra and deploy files (deploy run by the user) | Done. Cloud Run + Firebase Hosting deployed by the user; Firestore TTL active. | `98b5a76` |
 | M8 | Zero-storage proof, privacy and demo docs | Done. Proof passes; `--plant-leak` fails as intended. | `2f9b8da`, `22a142c`, `353d728` |
 | M9 | Organisers' feedback: latency per hop, barge-in under noise, false alarms | Latency and barge-in done; noise measured; regional set still to grow. | `95d749a` to `54651db` |
+| M10 | Protection modes: unknown numbers protected, saved contacts private | Done. | see git log |
 
 ---
 
@@ -607,6 +608,33 @@ server-side legs and the network/device legs shown separately, plus a waterfall 
 - 3 runs each; report the rate with a 95% Wilson interval, per language, separately for warning-only and spoken.
 - New languages need the warning line translated, checked by a native speaker, and recorded.
 - Target before a pilot: spoken false alarms 0, upper 95% bound under 2%; warning-only false alarms under 5%.
+
+---
+
+## M10: Protection modes (6 Dec)
+
+Why: the only spoken false alarm in 108 calls is a cousin asking for money in secret, word for word a
+relative-in-trouble scam. What separates them is who is calling. And listening to family calls is the wrong
+privacy default.
+
+| Decision | Choice |
+|---|---|
+| Default | Unknown numbers protected; saved contacts not listened to |
+| Recently saved | Contacts saved in the last 7 days count as unknown: scammers ask victims to save their number |
+| Other mode | All calls |
+| Where it is decided | On the phone, from its own contacts (web: `localStorage`). The server is told only protect or not |
+| Caller ID in the demo | The caller types a number when joining; in memory only, passed to the user's phone, never stored or logged |
+| Before the phone answers | Nothing reaches the guardian; the guardian is not even started. No answer in 5 s: protect |
+| During the call | "Protect this call" starts the guardian at any time; the notice then plays to the user only |
+| Outcome of a call never protected | `not_protected` |
+| Recordings and mic tests | Always protected (they are tests of the guardian) |
+
+Proof: `verify_zero_storage.py` adds a caller-number canary; it is found in no store, and `--plant-leak` finds it
+in a log. Tests: `tests/test_live_call.py` (nothing reaches the guardian before protection, saved contact then
+"Protect this call", unknown or silent phone protected, caller ID parsing), `web/src/lib/protection.test.ts`.
+
+Known gap: a scammer who spoofs a saved contact's number is not listened to. Remedies: "Protect this call", "All
+calls" mode, and on a real phone, the network's caller-ID verification.
 
 ---
 

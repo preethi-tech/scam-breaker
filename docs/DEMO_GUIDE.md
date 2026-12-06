@@ -15,7 +15,8 @@ through the speaker.
 
 **What to see**
 1. Phone A hears "AI scam protection is active for this call". **Phone B hears nothing**: the scammer is not
-   warned off.
+   warned off. (Phone B can type a caller ID number before joining; leave it empty, or use a number that is not
+   saved on Phone A, for this demo.)
 2. The two people talk normally. Phone A's card says **Listening quietly**.
 3. On Phone B, read a scam, one line at a time. For example:
    > "This is Inspector Sharma from the CBI cyber cell. A parcel in your name had drugs. There is an arrest warrant
@@ -35,6 +36,16 @@ through the speaker.
    - → plays
 
    It also shows the time spent saving the log, which happens after the warning.
+
+**Saved contacts are private (1 minute).**
+1. On Phone A: **Menu → Which calls are protected**. Leave **Unknown numbers** selected, and add a contact, for
+   example "Rohan", with Phone B's demo number, ticking **Saved more than a week ago**.
+2. Start a protected call. On Phone B, type that number as caller ID and join.
+3. Phone A says **Not listening: Rohan is a saved contact**. Nothing from this call reaches Gemini.
+4. Tap **Protect this call**: Phone A hears the notice and ScamBreaker starts listening.
+
+Untick "Saved more than a week ago" and the same number is protected from the start: scammers ask victims to save
+their number. Join with no number, or any other number, and the call is protected as an unknown caller.
 
 **Try a genuine call too.** Read: "Hello, this is your courier. I'm outside with your parcel; please tell me the
 delivery OTP so I can hand it over." It should stay **Listening quietly**. A real delivery OTP at the door is

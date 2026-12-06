@@ -14,6 +14,12 @@ never audio and never words, and those labels delete themselves after 7 days.
 | **Your** voice | **Never**: it goes only to the caller | No |
 | The spoken warning | It is played to you only; the caller never hears it | No |
 
+- **Saved contacts are not listened to** by default. Only unknown numbers, and contacts saved in the last 7 days,
+  are protected. Until the phone says "protect", no audio of the call reaches Gemini at all. The user can switch to
+  "All calls", or tap "Protect this call" during any call.
+- **Your contacts stay on your phone.** The phone decides whether to protect a call; the server is told only yes or
+  no. In the web prototype there is no phone network, so the caller types their number and it passes through the
+  server, in memory only, to the protected phone. It is never stored or logged (the proof below checks this).
 - Gemini Live runs on Google Cloud Vertex AI in **Mumbai (asia-south1)**.
 - Transcription is switched off in both directions, and the agent framework is set not to save audio
   (`input_audio_transcription=None`, `output_audio_transcription=None`, `save_live_blob=False`, checked by tests).
@@ -58,7 +64,7 @@ never audio and never words, and those labels delete themselves after 7 days.
 ## How we prove it
 `scripts/verify_zero_storage.py`:
 1. **Canaries.** It makes fresh random canaries for each run: an English word and a Hindi word in every line of
-   the calls, and a byte pattern in every recording.
+   the calls, a byte pattern in every recording, and a phone number as the live caller's caller ID.
 2. **Real calls.** It runs whole calls through the real app over its real connections: three recorded calls
    (a scam in English, a scam in Hindi, a genuine call), including the warning, both alerts and the report, and a
    live two-device call.
@@ -76,8 +82,8 @@ never audio and never words, and those labels delete themselves after 7 days.
 
 | Mode | Result (6 Dec 2026) |
 |---|---|
-| Scripted guardian, in-memory store | **PASS**: 15 documents, 2 bank alerts, 24 log records, 0 temp files, 232 project files, no canary |
-| `--plant-leak` | **FAIL as intended**: found in a log record and a temp file |
+| Scripted guardian, in-memory store | **PASS**: 15 documents, 2 bank alerts, 25 log records, 0 temp files, 237 project files, no canary |
+| `--plant-leak` | **FAIL as intended**: the words and the number found in a log record, the audio in a temp file |
 
 `tests/test_scam_breaker.py::test_zero_storage_privacy` and `tests/test_verify_zero_storage.py` run the same
 checks on every test run.
@@ -113,8 +119,8 @@ We do not claim compliance; that needs a legal review before launch.
 
 | Principle | How ScamBreaker follows it |
 |---|---|
-| Consent | You turn protection on, and the notice plays at the start of each protected call |
+| Consent | You turn protection on and choose which calls; the notice plays when protection starts on a call |
 | Purpose limitation | Data is used only to warn you, alert your family and draft your report |
-| Data minimisation | Labels only: no audio, no words; the caller's side only |
+| Data minimisation | Labels only: no audio, no words; the caller's side only; saved contacts not analysed by default |
 | Storage limitation | 7-day automatic deletion; Delete Everything at any time |
 | Security | Server-only database access, anonymous sign-in, no keys in the code, processing in India |
