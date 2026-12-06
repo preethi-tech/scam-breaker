@@ -136,11 +136,13 @@ class SessionTools:
         metrics.mark(self.session_id, "decision")
         if decision == SPEAK and not self.intervened:
             self._mark_speak_path(arrived)
-        log.info(
-            "assessment session=%s verdict=%s scenario=%s stage=%s decision=%s",
+        log.info(  # labels only: what the model judged and cited, so a false alarm can be traced afterwards
+            "assessment session=%s verdict=%s scenario=%s stage=%s decision=%s user=%s confidence=%.2f",
             self.session_id, assessment.verdict, assessment.scenario, assessment.stage, decision,
+            assessment.user_response, assessment.confidence,
         )
         for cue_type in new:
+            log.info("cue session=%s type=%s", self.session_id, cue_type)
             await self.ui({"type": "cue", "cue_type": cue_type, "confidence": assessment.confidence})
         if assessment.confidence < self.engine.min_confidence:
             return decision

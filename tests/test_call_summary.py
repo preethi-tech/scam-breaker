@@ -43,3 +43,11 @@ def test_call_length_counts_from_the_first_audio(monkeypatch):
     metrics.mark_at("length", "audio_in", 10.0)
     assert metrics.call_seconds("length") == 65
     metrics.clear("length")
+
+
+def test_our_own_info_lines_reach_the_log_output():
+    """Python drops INFO by default: the call summary and every decision line would never reach Cloud Logging."""
+    ours = logging.getLogger("scambreaker")
+    assert ours.isEnabledFor(logging.INFO) and ours.handlers
+    assert logging.getLogger("scambreaker.tools").isEnabledFor(logging.INFO)
+    assert not logging.getLogger("google.genai").isEnabledFor(logging.INFO), "model payloads stay off"

@@ -7,6 +7,9 @@ created later by libraries. Rules:
 - A record from a model-event logger (ADK, google-genai, websockets) whose message is longer than
   40 characters is replaced entirely. Those loggers are also raised to WARNING so payloads are not emitted.
 Our own code logs only structured fields: session id, cue type, decision.
+
+Our own loggers ("scambreaker.*") are also switched on at INFO with a stderr handler. Without that, Python's default
+drops every INFO line, so none of the decisions or the per-call summary would reach Cloud Logging.
 """
 import logging
 from typing import Any
@@ -14,6 +17,7 @@ from typing import Any
 MAX_LEN = 40
 REDACTED = "<redacted>"
 MODEL_LOGGERS = ("google_adk", "google.adk", "google.genai", "google_genai", "websockets")
+OUR_LOGGER = "scambreaker"
 
 _installed = False
 
@@ -55,4 +59,9 @@ def install() -> None:
     logging.setLogRecordFactory(factory)
     for name in MODEL_LOGGERS:
         logging.getLogger(name).setLevel(logging.WARNING)
+    ours = logging.getLogger(OUR_LOGGER)
+    ours.setLevel(logging.INFO)
+    handler = logging.StreamHandler()
+    handler.setFormatter(logging.Formatter("%(levelname)s %(name)s %(message)s"))
+    ours.addHandler(handler)
     _installed = True
