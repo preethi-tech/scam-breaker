@@ -18,8 +18,9 @@ Project: `hackathon-prototype-516715` · Region: `asia-south1` (Cloud Run, Fires
 | M4 | Mock call streamer and fixtures | Done. Audio fixtures generated; Gemini tested on speech. | `4c2ab7a` |
 | M5 | FastAPI app, Firestore repository, auth, mock bank, REST, emulator tests | Done. 15 emulator tests green. | see git log |
 | M6 | React app with Firebase sign-in | Sign-in code done, tests green. Browser check with `AUTH_REQUIRED=true` still to do. | `901a3a7` |
-| M7 | Infra and deploy files (deploy run by the user) | Not started | |
-| M8 | Zero-storage proof, privacy and demo docs | Not started | |
+| M7 | Infra and deploy files (deploy run by the user) | Done. Cloud Run + Firebase Hosting deployed by the user; Firestore TTL active. | `98b5a76` |
+| M8 | Zero-storage proof, privacy and demo docs | Done. Proof passes; `--plant-leak` fails as intended. | `2f9b8da`, `22a142c`, `353d728` |
+| M9 | Organisers' feedback: latency per hop, barge-in under noise, false alarms | Latency and barge-in done; noise measured; regional set still to grow. | `95d749a` to `54651db` |
 
 ---
 
@@ -533,7 +534,7 @@ rate here is optimistic for unseen calls. Offline (scripted stand-in): 31 / 31.
 
 ---
 
-## M9: Next phase, from the organisers' prototype feedback (planned, not started)
+## M9: Next phase, from the organisers' prototype feedback (6 Dec: mostly done, results below)
 
 Feedback: "provide a granular latency breakdown from scam cue to spoken intervention and test barge-in reliability
 under noisy call conditions. Validating false-alarm rates on genuine regional calls will also be key to user trust."
@@ -543,6 +544,34 @@ under noisy call conditions. Validating false-alarm rates on genuine regional ca
 | Latency, cue to spoken warning | Partial. `metrics.latency` gives voice start → first evidence, voice start → decision, decision → whisper, decision → Gemini voice. The eval gives sentence end → assessment (median 1.28 s) and sentence end → warning (median 1.14 s). | No hop-by-hop chain, no network or device-playback leg, the Firestore write sits unmeasured on the path before the warning, medians only from single runs. |
 | Barge-in under noise | Designed, not tested. `NO_INTERRUPTION` keeps caller speech from cutting the guardian, the caller is held during the whisper, the gate keeps the whisper off the caller leg. | No noisy audio anywhere in the tests or the eval; no test of the caller talking through the warning, or of the user stopping it. |
 | False alarms on genuine regional calls | Partial. 14 genuine calls in en, hi, ta and Hinglish: 0 spoken, 1 warning-only false alarm. | Synthetic voices, single runs, 4 languages, and the prompt names the same kinds of genuine call, so the rate is optimistic. |
+
+### Results (6 Dec 2026)
+Full write-up: [docs/LATENCY.md](docs/LATENCY.md) and the README results.
+
+| Ask | Done | Result |
+|---|---|---|
+| Latency per hop | Hops 1–5 timed with `perf_counter`; the cue-log save moved after the warning; the phone reports its receipt and playback delay; the call summary shows each hop | Sentence → judgement that warns 1.26 s p50, 1.66 s p95 (63 warnings); rules + gate + send under 1 ms |
+| Repeated runs | 36 calls × 3 runs, no failed streams | 63/63 scams warned (100% in each run); spoken false alarms 2/45 (95% Wilson 1.2–14.8%); warning-only 4/45 |
+| Barge-in | Stop silences the phone at once; tests for the caller and the user talking through the warning | `tests/test_barge_in.py`, 4 tests |
+| Noise | `scripts/call_conditions.py`: babble/traffic/hum/white at a set SNR, 8 kHz G.711 phone band, packet loss | Babble + phone band + 1% loss: 20 dB 6/6, 10 dB 6/6, 5 dB 5/6 warned; 0 spoken false alarms |
+| Prompt injection | Prompt rule plus 4 adversarial scams and 1 hard negative | 4/4 warned, the genuine call silent |
+| Regional false alarms | Not yet: still en, hi, ta and Hinglish | Next: te, kn, ml, bn, mr genuine calls, held out from the prompt |
+
+**What we learned**
+- **The only spoken false alarm is content-identical to a scam.** A Hinglish cousin asks for ₹50,000 by UPI today
+  "and don't tell mum and dad"; it spoke in 2 of 3 runs. No prompt can separate this from a relative-in-trouble
+  scam; whether the caller is a saved contact can. Fix: protection modes, with unknown numbers protected by
+  default and saved contacts off (except ones saved in the last week).
+- **Noise lowers how often Gemini judges, not how well.** Constant noise hides sentence ends, so fewer judgements
+  come back (30 at 20 dB, 23 at 5 dB). The 5 dB miss got one judgement before the money request.
+- **Negative result: a 6 s "assess now" nudge made it worse.** At 5 dB 4/6 instead of 5/6; Gemini answered 9 of 28
+  nudges. Reverted. Next idea: our own noise-robust voice detector sending sentence ends to Gemini, or noise
+  suppression before Gemini.
+- **Scam type** is named correctly 84% of the time; most misses are RBI impersonation named as an account-block scam,
+  a labelling overlap rather than a missed scam.
+- **Cost:** about 27k prompt tokens per minute of call audio.
+
+### Original plan
 
 ### 1. Latency breakdown, hop by hop
 Stages, each a `metrics.mark` (in memory, numbers only, as today):
