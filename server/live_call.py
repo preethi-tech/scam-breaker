@@ -9,6 +9,7 @@ Nothing is recorded: audio passes through in memory, as in a mock call.
 """
 import asyncio
 import contextlib
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -26,9 +27,12 @@ from server.mock_call_streamer import (
 )
 from server.repository import Repository
 
+log = logging.getLogger("scambreaker.live_call")
+
 SOLO_SOURCES = {"mic": "solo_mic", "file": "file"}  # ?solo=... -> the "input" reported in the started event
 LIVE_MAX_SECONDS = 600.0  # cost guard: Gemini Live bills by the minute, so a forgotten call ends itself
 TICK_SECONDS = 1.0
+RECONNECT_WAITS = (1.0, 2.0, 4.0)  # seconds before each attempt to reopen a dead guardian stream
 READY_TIMEOUT = 8.0
 
 
@@ -121,16 +125,33 @@ async def notice_when_ready(call: ActiveCall, ready: asyncio.Event, timeout: flo
 
 
 async def watch_live_call(call: ActiveCall, max_seconds: float = LIVE_MAX_SECONDS) -> str:
-    """Wait until either side hangs up or the cost cap is reached. Reports a dead guardian stream once."""
-    reported = False
+    """Wait until either side hangs up or the cost cap is reached. If the guardian's stream dies, tell the user
+    that protection is paused, and reconnect: protection must never be off without the user knowing."""
     waited = 0.0
+    protection_off = False  # the call itself goes on: it is the users' call, not ours
     while waited < max_seconds:
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(call.hangup_requested.wait(), TICK_SECONDS)
             return "hangup"
         waited += TICK_SECONDS
-        failed = getattr(call.guardian, "failed", None)
-        if failed and not reported:
-            reported = True
-            await call.channel.event({"type": "error", "message": f"guardian stream stopped ({failed})"})
+        if not protection_off and getattr(call.guardian, "failed", None):
+            protection_off = not await reconnect(call)
     return "time_limit"
+
+
+async def reconnect(call: ActiveCall, waits: tuple[float, ...] = RECONNECT_WAITS) -> bool:
+    """Protection is paused while the guardian reconnects; tries a few times, then reports it off for this call."""
+    failed = getattr(call.guardian, "failed", None)
+    log.warning("guardian stream lost session=%s error=%s", call.session_id, failed)
+    await call.channel.event({"type": "protection", "state": "paused"})
+    restart = getattr(call.guardian, "restart", None)
+    for wait in waits if restart else ():
+        await asyncio.sleep(wait)
+        if call.hangup_requested.is_set():
+            return False
+        if await restart():
+            log.info("guardian reconnected session=%s", call.session_id)
+            await call.channel.event({"type": "protection", "state": "active"})
+            return True
+    await call.channel.event({"type": "protection", "state": "off"})
+    return False

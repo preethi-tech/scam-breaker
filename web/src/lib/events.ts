@@ -20,6 +20,9 @@ export interface Latency {
 // audio/text: a scripted recording; mic: a live two-device call; solo_mic: one phone's mic; file: an upload.
 export type InputMode = "audio" | "text" | "mic" | "solo_mic" | "file";
 
+/** paused: the guardian's stream died and it is reconnecting; off: it could not, for the rest of this call. */
+export type Protection = "active" | "paused" | "off";
+
 /** The guardian's judgement of the whole call so far. */
 export type Verdict = "NORMAL" | "UNCLEAR" | "LIKELY_SCAM" | "SCAM";
 
@@ -32,6 +35,7 @@ export type UiEvent =
   | { type: "cue"; cue_type: string; confidence: number }
   | { type: "assessment"; verdict: Verdict; scenario: string; stage: string; confidence: number }
   | { type: "warning"; score: number }
+  | { type: "protection"; state: Protection }
   | { type: "intervention"; state: string; language: string }
   | { type: "alert"; alert_id: string; summary: string; cue_types: string[]; contacts: { name: string; phone: string }[] }
   | { type: "ended"; outcome: string; max_risk_score: number; latency?: Latency }

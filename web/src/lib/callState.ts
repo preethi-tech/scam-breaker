@@ -1,4 +1,13 @@
-import { levelFor, SCAM_KINDS, type InputMode, type Latency, type RiskLevel, type UiEvent, type Verdict } from "./events";
+import {
+  levelFor,
+  SCAM_KINDS,
+  type InputMode,
+  type Latency,
+  type Protection,
+  type RiskLevel,
+  type UiEvent,
+  type Verdict,
+} from "./events";
 
 /** Which tab started the test: the live two-device call, a recording, or the phone's own mic. */
 export type TestMode = "call" | "recording" | "mic";
@@ -37,6 +46,7 @@ export interface CallState {
   latestCue: string | null;
   verdict: Verdict | null; // the guardian's latest judgement of the whole call
   scamKind: string | null; // the latest kind of scam it named, kept until the user stops the alert
+  protection: Protection;
   flags: Flag[];
   cooldown: boolean;
   warning: boolean;
@@ -66,6 +76,7 @@ export const initialState: CallState = {
   latestCue: null,
   verdict: null,
   scamKind: null,
+  protection: "active",
   flags: [],
   cooldown: false,
   warning: false,
@@ -95,6 +106,7 @@ function describe(e: UiEvent): string {
     case "cue": return `cue ${e.cue_type} ${e.confidence}`;
     case "assessment": return `assessed ${e.verdict}, ${e.scenario}, ${e.stage} stage (${e.confidence})`;
     case "warning": return `silent warning at ${e.score}`;
+    case "protection": return `protection ${e.state}`;
     case "intervention": return `intervention ${e.state} (${e.language})`;
     case "alert": return `family alert sent; contacts: ${e.contacts.length}`;
     case "ended": return `ended: ${e.outcome}, max risk ${e.max_risk_score}, timing ${JSON.stringify(e.latency ?? {})}`;
@@ -152,6 +164,8 @@ export function reducer(state: CallState, action: Action): CallState {
     }
     case "warning":
       return { ...next, warning: true };
+    case "protection":
+      return { ...next, protection: action.state };
     case "intervention":
       return { ...next, intervening: true, warning: false };
     case "alert":

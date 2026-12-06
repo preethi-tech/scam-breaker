@@ -8,6 +8,7 @@ from google.genai import types
 
 from server.bridge import WHISPER, Bridge
 from server.guardian_agent import (
+    APP_NAME,
     INTERVENTION_LINE,
     SYSTEM_PROMPT,
     GeminiLiveBackend,
@@ -234,3 +235,24 @@ async def test_gemini_whispers_only_after_intervene():
     assert backend.failed is None, backend.failed
     assert call.user_leg.bytes_of(WHISPER) > 0, "the intervention should have been spoken to the user"
     assert call.caller_leg.bytes_of(WHISPER) == 0
+
+
+async def test_gemini_restart_opens_a_fresh_stream_or_reports_why_not():
+    backend = GeminiLiveBackend("r1", Bridge("r1", FakeLeg(), FakeLeg()), on_assess=_never_called)
+    await backend._sessions.create_session(app_name=APP_NAME, user_id="caller-leg", session_id="r1")
+    old_queue, backend.failed = backend._queue, "ConnectionClosedError"
+    started: list[bool] = []
+
+    async def start() -> None:
+        started.append(True)
+
+    backend.start = start  # type: ignore[method-assign]
+    assert await backend.restart()
+    assert started == [True] and backend.failed is None and backend._queue is not old_queue
+
+    async def broken_start() -> None:
+        raise OSError("no network")
+
+    backend.start = broken_start  # type: ignore[method-assign]
+    assert not await backend.restart()
+    assert backend.failed == "OSError", "the class name only, never the message"

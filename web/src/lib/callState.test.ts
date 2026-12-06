@@ -80,6 +80,14 @@ describe("the guardian's assessment", () => {
   });
 });
 
+describe("protection", () => {
+  it("tells the user when protection pauses and when it is back", () => {
+    const paused = run([{ type: "protection", state: "paused" }]);
+    expect(paused.protection).toBe("paused");
+    expect(reducer(paused, { type: "protection", state: "active" }).protection).toBe("active");
+  });
+});
+
 describe("flagged moments", () => {
   it("records when each kind of sign was first heard, with the scripted line when there is one", () => {
     const start = reducer(initialState, { type: "connecting", mode: "recording", sessionId: "s", scenarioId: "x", backend: "scripted" });

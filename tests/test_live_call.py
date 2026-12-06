@@ -11,6 +11,7 @@ from server.live_call import (
     LiveCallerLeg,
     caller_view,
     notice_when_ready,
+    reconnect,
     start_live_call,
     start_solo_call,
     watch_live_call,
@@ -116,6 +117,7 @@ def test_caller_view_hides_everything_but_hold_resume_and_end():
         {"type": "warning", "score": 55},
         {"type": "alert", "alert_id": "a", "summary": "s", "cue_types": [], "contacts": []},
         {"type": "started", "input": "mic"},
+        {"type": "protection", "state": "paused"},
     ]
     assert all(caller_view(e) is None for e in hidden)
 
@@ -125,6 +127,49 @@ async def test_a_forgotten_call_ends_itself(tmp_path):
     assert await watch_live_call(call, max_seconds=0.5) == "time_limit"
     call.hangup_requested.set()
     assert await watch_live_call(call) == "hangup"
+
+
+class FlakyGuardian:
+    """A guardian whose stream has died; `restart` succeeds after `fails` failed attempts."""
+
+    def __init__(self, fails: int) -> None:
+        self.failed: str | None = "ConnectionClosedError"
+        self.fails = fails
+        self.attempts = 0
+
+    async def restart(self) -> bool:
+        self.attempts += 1
+        if self.attempts <= self.fails:
+            return False
+        self.failed = None
+        return True
+
+
+def protection(items: list) -> list[str]:
+    return [i["state"] for i in items if isinstance(i, dict) and i["type"] == "protection"]
+
+
+async def test_a_dead_guardian_pauses_protection_then_reconnects(tmp_path):
+    call, channel, *_ = await live(tmp_path)
+    call.guardian = FlakyGuardian(fails=1)  # type: ignore[assignment]
+    assert await reconnect(call, waits=(0, 0, 0))
+    assert protection(drain(channel.queue)) == ["paused", "active"]
+    assert call.guardian.attempts == 2
+
+
+async def test_protection_is_reported_off_when_reconnecting_keeps_failing(tmp_path):
+    call, channel, *_ = await live(tmp_path)
+    call.guardian = FlakyGuardian(fails=99)  # type: ignore[assignment]
+    assert not await reconnect(call, waits=(0, 0, 0))
+    assert protection(drain(channel.queue)) == ["paused", "off"]
+    assert call.guardian.attempts == 3
+
+
+async def test_the_call_goes_on_while_protection_is_off(tmp_path):
+    call, channel, *_ = await live(tmp_path)
+    call.guardian.failed = "ConnectionClosedError"  # the scripted guardian cannot restart
+    assert await watch_live_call(call, max_seconds=1.5) == "time_limit", "losing the guardian never ends the call"
+    assert protection(drain(channel.queue)) == ["paused", "off"], "and the user is told once"
 
 
 @pytest.fixture

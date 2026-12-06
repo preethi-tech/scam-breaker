@@ -40,6 +40,23 @@ export function AlertCard({ state }: { state: CallState }) {
       </Card>
     );
   }
+  if (state.protection !== "active" && state.phase === "running") {
+    const off = state.protection === "off";
+    return (
+      <Card tone="amber">
+        <div className="flex gap-3">
+          <Icon name="alert" className="mt-1 h-8 w-8 shrink-0 text-amber-300" />
+          <div>
+            <p className="text-2xl font-bold text-amber-200">{off ? "Protection is off for this call" : "Protection paused"}</p>
+            <p className="mt-1 text-lg">
+              {off ? "ScamBreaker lost its connection and cannot hear this call." : "ScamBreaker is reconnecting."}
+            </p>
+            <p className="mt-1 text-slate-300">Until it is back, do not share codes or move money.</p>
+          </div>
+        </div>
+      </Card>
+    );
+  }
   if (state.cooldown) {
     return <Card><p className="text-lg">Stopped. Warnings are paused for 3 minutes.</p></Card>;
   }

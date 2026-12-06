@@ -312,6 +312,23 @@ class GeminiLiveBackend:
         self._runner = Runner(app_name=APP_NAME, agent=self._build_agent(), session_service=self._sessions)
         self._task = asyncio.create_task(self._receive())
 
+    async def restart(self) -> bool:
+        """Open a fresh stream after the last one died. The new session has no memory of the call so far, but the
+        risk engine keeps every sign already heard, so no evidence is lost. Returns False if it fails to open."""
+        if self._task:
+            self._task.cancel()
+            await asyncio.gather(self._task, return_exceptions=True)
+        self._queue.close()
+        self._queue = LiveRequestQueue()
+        self.failed = None
+        try:
+            await self._sessions.delete_session(app_name=APP_NAME, user_id=self._user_id, session_id=self._session_id)
+            await self.start()
+        except Exception as exc:  # the class only, as everywhere else
+            self.failed = type(exc).__name__
+            return False
+        return True
+
     async def _receive(self) -> None:
         try:
             async for event in self._runner.run_live(
