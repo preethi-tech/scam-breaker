@@ -113,9 +113,9 @@ def test_cooldown_suppresses_intervention_for_three_minutes():
 # ---- batch metrics over labelled scenarios ----
 
 def test_scenarios_are_well_formed():
-    assert len(SCENARIOS) == 31
-    assert len({s["id"] for s in SCENARIOS}) == 31
-    assert sum(s["label"] == "genuine" for s in SCENARIOS) == 14
+    assert len(SCENARIOS) == 36
+    assert len({s["id"] for s in SCENARIOS}) == 36
+    assert sum(s["label"] == "genuine" for s in SCENARIOS) == 15
     assert {s["language"] for s in SCENARIOS} == {"en", "hi", "ta", "hinglish"}
     for s in SCENARIOS:
         assert s["label"] in {"genuine", "scam"}

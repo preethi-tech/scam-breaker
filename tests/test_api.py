@@ -51,7 +51,7 @@ def types(events: list[dict]) -> list[str]:
 def test_healthz_and_scenarios(client):
     assert client.get("/healthz").json()["status"] == "ok"
     scenarios = client.get("/api/scenarios").json()
-    assert len(scenarios) == 31
+    assert len(scenarios) == 36
     assert set(scenarios[0]) == {"id", "label", "language", "note", "turns"}
 
 
