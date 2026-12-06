@@ -11,6 +11,8 @@ through the speaker.
 **Setup**
 - **Phone A, the protected user:** open the app, tab **Call**, pick a language, tap **Start protected call**. A
   6-digit code appears.
+- **Who is who:** the phone that taps **Start protected call** is the person being called, even though it "starts" the
+  call. It is the only phone that shows alerts. The caller joins from the other phone.
 - **Phone B, the scammer:** open the app, tab **Call**, tap **Enter a code**, type the code.
 
 **What to see**

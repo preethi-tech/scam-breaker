@@ -26,17 +26,17 @@ export function CallTab({ controls, backend, initialCode, summary }:
     <div className="space-y-4">
       <div>
         <h1 className="text-3xl font-bold">Live call</h1>
-        <p className="text-slate-400">Two phones, real voices. Use earphones on both.</p>
+        <p className="text-slate-400">Two phones, real voices. Use earphones on both. The phone that starts the call is the one being called: it is the only phone that shows alerts.</p>
       </div>
       <Card className="space-y-3">
-        <p className="flex items-center gap-2 text-lg font-semibold"><Icon name="shield" className="h-6 w-6 text-sky-400" /> Protect my call</p>
-        <p className="text-slate-300">You get a code. ScamBreaker listens to the whole call, keeps none of it, and warns you alone.</p>
+        <p className="flex items-center gap-2 text-lg font-semibold"><Icon name="shield" className="h-6 w-6 text-sky-400" /> I'm being called</p>
+        <p className="text-slate-300">You are the person ScamBreaker protects. You get a code to give the caller. It listens to the whole call, keeps none of it, and warns only you.</p>
         <LanguagePicker value={language} onChange={setLanguage} />
         <Button tone="primary" className="w-full" onClick={() => controls.startLive(language, backend)}>Start protected call</Button>
       </Card>
       <Card className="space-y-3">
-        <p className="flex items-center gap-2 text-lg font-semibold"><Icon name="user" className="h-6 w-6 text-fuchsia-400" /> Join as caller</p>
-        <p className="text-slate-300">For the demo: a teammate plays the scammer on a second phone.</p>
+        <p className="flex items-center gap-2 text-lg font-semibold"><Icon name="user" className="h-6 w-6 text-fuchsia-400" /> I'm the caller (demo)</p>
+        <p className="text-slate-300">For the demo: you play the scammer on a second phone, using the code from the protected phone. You never see alerts here: they appear on the protected phone.</p>
         <Button className="w-full" onClick={() => setRole("join")}>Enter a code</Button>
       </Card>
     </div>
@@ -61,6 +61,7 @@ function ProtectedCall({ controls, summary }: { controls: CallControls; summary:
         <Card className="text-center">
           <p className="text-slate-300">Ask the caller to join with this code</p>
           <p className="mt-1 font-mono text-5xl font-bold tracking-[0.2em]">{state.roomCode}</p>
+          <p className="mt-2 text-sm text-slate-400">You are the person being called. Alerts appear on this phone, not the caller's.</p>
         </Card>
       )}
       {!waiting && (
@@ -201,7 +202,7 @@ function JoinAsCaller({ initialCode, onBack }: { initialCode: string; onBack: ()
         </Card>
       )}
       {error && <Banner tone="red" title="Problem">{error}</Banner>}
-      {status === "connected" && <Banner tone="green" title="Connected. Speak now.">You never hear ScamBreaker.</Banner>}
+      {status === "connected" && <Banner tone="green" title="Connected. Speak now.">You are the caller. You never hear ScamBreaker, and alerts appear only on the protected phone.</Banner>}
       {status === "hold" && (
         <Banner tone="slate" title="On hold">
           You hear silence: ScamBreaker is talking to the protected person. A real caller would only hear the silence;
