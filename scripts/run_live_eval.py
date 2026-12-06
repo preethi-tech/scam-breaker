@@ -5,6 +5,7 @@ Usage:
   python scripts/run_live_eval.py --backend scripted      # offline sanity check of the scoring
   python scripts/run_live_eval.py --scenario scam_digital_arrest_cbi --out eval.json
   python scripts/run_live_eval.py --runs 3                # every call three times: spread across runs
+  python scripts/run_live_eval.py --noise babble --snr 10 --phone-line --loss 0.02   # a noisy, narrowband line
 
 Reports, per scenario and in total:
   detection rate        scam calls that got a warning or the spoken intervention
@@ -24,6 +25,9 @@ Reports, per scenario and in total:
                         wasted output and a sign of extra turns)
   cost                  model tokens, caller audio minutes, and a price if EVAL_USD_PER_AUDIO_MINUTE is set
 
+Line conditions (scripts/call_conditions.py) are applied to the caller's audio in memory as it streams, so the
+guardian and the user hear the noisy line; timing labels use the clean audio, so lags stay comparable.
+
 Zero storage: the output has scenario ids, enum values and numbers only. No transcript, audio or model text is kept.
 Audio fixtures (tests/fixtures) give realistic timing; a scenario without them runs as text and is labelled so.
 """
@@ -36,12 +40,14 @@ import statistics
 import sys
 import time
 import uuid
+import zlib
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.call_conditions import NOISES, Conditions, LineSimulator, babble_voices, speech_rms  # noqa: E402
 from server import logging_filter, metrics  # noqa: E402
 from server.bridge import is_voiced  # noqa: E402
 from server.config import settings  # noqa: E402
@@ -62,12 +68,14 @@ from server.scenarios import SCENARIOS  # noqa: E402
 
 BYTES_PER_SECOND = 16_000 * 2  # 16 kHz, 16-bit mono caller audio
 EVAL_USER = "eval"
+CLEAN = Conditions()
 
 
 @dataclass
 class CallResult:
     scenario_id: str
     label: str
+    conditions: str  # the line: clean, or noise, phone line and packet loss
     input: str  # "audio" (fixtures, realistic timing) or "text" (injected lines)
     warned: bool
     intervened: bool
@@ -102,15 +110,15 @@ class CallTap:
         self.assessments: list[tuple[Assessment, float]] = []  # (assessment, time)
         self.intervened_at: float | None = None
 
-    def attach(self, call: ActiveCall) -> None:
+    def attach(self, call: ActiveCall, line: LineSimulator | None = None) -> None:
         call.channel.listeners.append(self._on_event)
         hear = call.bridge.caller_audio
         report = call.guardian._on_assess  # type: ignore[attr-defined]
 
         async def caller_audio(pcm: bytes) -> None:
-            if is_voiced(pcm):
+            if is_voiced(pcm):  # the clean audio: when the caller really stopped speaking
                 self.speech_end[self.turn] = time.perf_counter()
-            await hear(pcm)
+            await hear(line.apply(pcm) if line else pcm)
 
         async def on_assess(assessment: Assessment) -> str:
             self.assessments.append((assessment, time.perf_counter()))
@@ -162,11 +170,22 @@ def ms(start: float | None, end: float | None) -> int | None:
     return None if start is None or end is None else round((end - start) * 1000)
 
 
-async def run_one(scenario: dict[str, Any], backend: str, pace: float, fixtures_dir: Path) -> CallResult:
+def line_for(scenario: dict[str, Any], conditions: Conditions, fixtures_dir: Path) -> LineSimulator | None:
+    """The simulated line for this call, seeded by its id so every run of it hears the same noise."""
+    if conditions.clean:
+        return None
+    caller = b"".join(p.read_bytes() for p in sorted((fixtures_dir / scenario["id"]).glob("*_caller.pcm")))
+    babble = babble_voices(fixtures_dir, exclude=scenario["id"]) if conditions.noise == "babble" else b""
+    return LineSimulator(conditions, speech_rms(caller), zlib.crc32(scenario["id"].encode()), babble)
+
+
+async def run_one(
+    scenario: dict[str, Any], backend: str, pace: float, fixtures_dir: Path, conditions: Conditions = CLEAN
+) -> CallResult:
     session_id = uuid.uuid4().hex
     call = await start_call(session_id, scenario, backend, EVAL_USER, InMemoryRepository(), UiChannel(), fixtures_dir)
     tap = CallTap()
-    tap.attach(call)
+    tap.attach(call, line_for(scenario, conditions, fixtures_dir))
     try:
         # show_script only tells the tap which turn is playing; the lines stay in this process's memory.
         await run_scenario(call, pace=pace, show_script=True, realtime=True)
@@ -196,6 +215,7 @@ async def run_one(scenario: dict[str, Any], backend: str, pace: float, fixtures_
     return CallResult(
         scenario_id=scenario["id"],
         label=scenario["label"],
+        conditions=conditions.label(),
         input="audio" if has_audio(fixtures_dir, scenario) else "text",
         warned=call.tools.warned,
         intervened=call.tools.intervened,
@@ -255,6 +275,7 @@ def summarise(results: list[CallResult]) -> dict[str, Any]:
     audio_minutes = sum(r.audio_seconds for r in results) / 60
     price = os.getenv("EVAL_USD_PER_AUDIO_MINUTE")
     return {
+        "conditions": sorted({r.conditions for r in results}),
         "calls": len(results),
         "failed_streams": sum(r.failed is not None for r in results),
         "scam_calls": len(scams),
@@ -330,10 +351,15 @@ async def main() -> None:
     parser.add_argument("--scenario", action="append", help="scenario id (repeat for several); default all")
     parser.add_argument("--pace", type=float, default=0.5, help="seconds before each turn (default 0.5)")
     parser.add_argument("--runs", type=int, default=1, help="run every call this many times (default 1)")
+    parser.add_argument("--noise", choices=NOISES, default="none", help="background noise on the caller's line")
+    parser.add_argument("--snr", type=float, default=10.0, help="speech-to-noise ratio in dB (default 10)")
+    parser.add_argument("--phone-line", action="store_true", help="8 kHz mu-law phone band")
+    parser.add_argument("--loss", type=float, default=0.0, help="share of 20 ms packets lost, e.g. 0.02")
     parser.add_argument("--out", type=Path, help="also write the numbers to this JSON file")
     args = parser.parse_args()
 
     logging_filter.install()
+    conditions = Conditions(args.noise, args.snr, args.phone_line, args.loss)
     chosen = [s for s in SCENARIOS if not args.scenario or s["id"] in args.scenario]
     if not chosen:
         parser.error("no scenario matches --scenario")
@@ -342,7 +368,7 @@ async def main() -> None:
     for run in range(1, args.runs + 1):
         for scenario in chosen:
             print(f"run {run}: {scenario['id']} ...", flush=True)
-            result = await run_one(scenario, args.backend, args.pace, FIXTURES_DIR)
+            result = await run_one(scenario, args.backend, args.pace, FIXTURES_DIR, conditions)
             result.run = run
             results.append(result)
 
