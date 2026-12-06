@@ -35,7 +35,8 @@ def redact(record: logging.LogRecord) -> logging.LogRecord:
         try:
             message = record.getMessage()
         except Exception:  # a malformed record is dropped to a placeholder, never printed raw
-            message = REDACTED * 2
+            record.msg, record.args = f"{REDACTED} model event", None
+            return record
         if len(message) > MAX_LEN:
             record.msg, record.args = f"{REDACTED} model event", None
             return record

@@ -101,6 +101,8 @@ cd web; npm install; npm run dev              # http://localhost:5173
 
 | What | Command |
 |---|---|
+| Check test coverage | `python -m coverage run --branch --source=server -m pytest` then `python -m coverage report` (100% of lines) |
+| Run the Firestore tests on the emulator | start `firebase emulators:start --only firestore`, then set `FIRESTORE_EMULATOR_HOST=localhost:8081` and run `pytest` |
 | Prove nothing is kept | `python scripts/verify_zero_storage.py` (add `--plant-leak` to watch it catch a leak) |
 | Measure the guardian | `python scripts/run_live_eval.py --runs 3` (uses Gemini credits) |
 | ...on a noisy phone line | `python scripts/run_live_eval.py --noise babble --snr 10 --phone-line --loss 0.01` |
@@ -122,9 +124,9 @@ server/   bridge.py (routing, audio gate, hold)   guardian_agent.py (Gemini Live
           risk_engine.py (the rules)   tools.py (warning, alerts, report)   live_call.py   main.py (API, sockets)
           repository.py (Firestore / in-memory)   metrics.py (per-hop timing)   logging_filter.py (redaction)
 scripts/  run_live_eval.py   call_conditions.py (noise, phone line, packet loss)   verify_zero_storage.py
-tests/    scenarios.json (36 labelled calls)   fixtures/ (synthetic audio, git-ignored)   136 offline tests + 3 cloud
+tests/    scenarios.json (36 labelled calls)   fixtures/ (synthetic audio, git-ignored)   321 offline tests, 12 on the Firestore emulator, 3 on live Gemini
 web/      React app: live call, recordings, mic; warning card, family alert, privacy dashboard, 1930 report;
-          20 tests
+          109 tests
 infra/    Cloud Build, Firestore rules and TTL
 ```
 

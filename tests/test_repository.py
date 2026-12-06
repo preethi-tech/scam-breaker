@@ -1,4 +1,5 @@
-"""One contract, two stores: every test runs on InMemoryRepository and, with the emulator, on FirestoreRepository.
+"""One contract, three stores: every test runs on InMemoryRepository, on FirestoreRepository over an in-memory fake
+of the Firestore client, and, with the emulator, on FirestoreRepository against real Firestore.
 
 Firestore runs need: firebase emulators:start --only firestore   and   FIRESTORE_EMULATOR_HOST=localhost:8081
 Each Firestore test uses its own throwaway demo project, so tests never see each other's data.
@@ -13,6 +14,7 @@ import httpx
 import pytest
 import uvicorn
 import websockets
+from fake_firestore import FakeFirestore
 
 from server.main import create_app
 from server.repository import FirestoreRepository, InMemoryRepository
@@ -27,9 +29,16 @@ def emulator_repo() -> FirestoreRepository:
     return FirestoreRepository(project=f"demo-sb-{uuid.uuid4().hex[:10]}")
 
 
-@pytest.fixture(params=["memory", pytest.param("firestore", marks=pytest.mark.emulator)])
+def fake_firestore_repo() -> FirestoreRepository:
+    repo = FirestoreRepository(project="demo-fake")
+    repo._client = FakeFirestore()
+    return repo
+
+
+@pytest.fixture(params=["memory", "firestore-fake", pytest.param("firestore", marks=pytest.mark.emulator)])
 def repo(request):
-    return InMemoryRepository() if request.param == "memory" else emulator_repo()
+    makers = {"memory": InMemoryRepository, "firestore-fake": fake_firestore_repo, "firestore": emulator_repo}
+    return makers[request.param]()
 
 
 async def docs(repo, collection: str) -> list[dict]:
@@ -115,6 +124,32 @@ async def test_ending_a_deleted_session_does_not_recreate_it(repo):
     await repo.delete_user_data("u1")
     await repo.end_session("s1", 90, "intervened")
     assert await docs(repo, "sessions") == []
+
+
+async def test_profile_and_contact_fields_are_cut_to_100_characters(repo):
+    saved = await repo.put_profile("u1", {"name": "n" * 150, "phone": "", "city": "Pune"})
+    assert saved == {"name": "n" * 100, "city": "Pune"}, "empty values are not stored"
+    contact = await repo.add_trusted_contact("u1", {"name": "p" * 150, "phone": "1" * 150, "relation": "r" * 150})
+    assert (len(contact["name"]), len(contact["phone"]), len(contact["relation"])) == (100, 100, 100)
+
+
+async def test_a_contact_without_a_relation_is_stored_with_an_empty_one(repo):
+    contact = await repo.add_trusted_contact("u1", {"name": "Priya", "phone": "+91-90000-00000"})
+    assert contact["relation"] == ""
+    assert [c["relation"] for c in await repo.list_trusted_contacts("u1")] == [""]
+
+
+async def test_a_user_with_no_data_has_empty_everything(repo):
+    assert await repo.session_cue_logs("nothing") == []
+    assert await repo.counts("nobody") == {"sessions": 0, "cue_logs": 0, "alerts": 0}
+    assert await repo.get_profile("nobody") == {} and await repo.list_trusted_contacts("nobody") == []
+
+
+async def test_an_alert_keeps_its_signs_as_a_list_of_its_own(repo):
+    signs = ["THREAT", "URGENCY"]
+    alert_id = await repo.add_alert("u1", "s1", "Possible scam call.", signs)
+    signs.append("LURE")
+    assert (await repo.get_alert(alert_id))["cue_types"] == ["THREAT", "URGENCY"]
 
 
 @pytest.mark.emulator
