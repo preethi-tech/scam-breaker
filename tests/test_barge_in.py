@@ -51,7 +51,7 @@ async def test_the_user_talking_during_the_warning_reaches_neither_the_caller_no
         await call.bridge.user_audio(USER)
         await call.bridge.model_audio(MODEL)
     assert call.caller_leg.bytes_of(USER_AUDIO) == 0, "the call is on hold both ways"
-    assert USER not in call.guardian_audio, "the user's voice is never analysed"
+    assert USER not in call.guardian_audio, "nor the guardian: the user's mic may be carrying the warning"
     assert call.user_leg.bytes_of(WHISPER) >= 10 * len(MODEL)
 
 

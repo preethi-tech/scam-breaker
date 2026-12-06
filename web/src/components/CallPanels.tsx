@@ -29,6 +29,23 @@ export function AlertCard({ state, onProtect }: { state: CallState; onProtect?: 
       </Card>
     );
   }
+  if (state.checking) {
+    return (
+      <Card tone="amber">
+        <div className="flex gap-3">
+          <Icon name="alert" className="mt-1 h-8 w-8 shrink-0 text-amber-300" />
+          <div>
+            <p className="text-2xl font-bold text-amber-200">Check who is calling</p>
+            <p className="mt-1 text-lg">
+              Someone you know, on a new number, asking for money? Before you pay, call them back on the number you
+              have saved, or video call them.
+            </p>
+            <p className="mt-1 text-slate-300">A real friend or relative will not mind. Never share an OTP.</p>
+          </div>
+        </div>
+      </Card>
+    );
+  }
   if (state.warning) {
     return (
       <Card tone="amber">
@@ -111,6 +128,7 @@ const OUTCOMES: Record<string, string> = {
   intervened: "ScamBreaker stepped in and warned you aloud.",
   user_stopped: "You marked it as not a scam.",
   not_protected: "A saved contact: ScamBreaker did not listen to this call.",
+  checked: "ScamBreaker asked you to check who was calling before paying.",
 };
 
 const TIMING: [keyof Latency, string][] = [

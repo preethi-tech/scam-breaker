@@ -52,6 +52,7 @@ export interface CallState {
   flags: Flag[];
   cooldown: boolean;
   warning: boolean;
+  checking: boolean; // "someone you know, on a new number": call them back first
   intervening: boolean;
   alert: AlertInfo | null;
   outcome: string | null;
@@ -83,6 +84,7 @@ export const initialState: CallState = {
   flags: [],
   cooldown: false,
   warning: false,
+  checking: false,
   intervening: false,
   alert: null,
   outcome: null,
@@ -110,6 +112,7 @@ function describe(e: UiEvent): string {
     case "cue": return `cue ${e.cue_type} ${e.confidence}`;
     case "assessment": return `assessed ${e.verdict}, ${e.scenario}, ${e.stage} stage (${e.confidence})`;
     case "warning": return `silent warning at ${e.score}`;
+    case "check_first": return `check first at ${e.score}${e.nudge ? ", spoken nudge" : ""}`;
     case "protection": return `protection ${e.state}`;
     case "incoming": return `incoming call, ${e.number ? "with" : "without"} caller ID`;
     case "intervention": return `intervention ${e.state} (${e.language})`;
@@ -157,6 +160,7 @@ export function reducer(state: CallState, action: Action): CallState {
         cooldown: action.cooldown,
         maxScore: Math.max(state.maxScore, action.score),
         warning: stopped ? false : state.warning,
+        checking: stopped ? false : state.checking,
         intervening: stopped ? false : state.intervening,
         verdict: stopped ? null : state.verdict,
         scamKind: stopped ? null : state.scamKind,
@@ -174,12 +178,14 @@ export function reducer(state: CallState, action: Action): CallState {
     }
     case "warning":
       return { ...next, warning: true };
+    case "check_first":
+      return { ...next, checking: true };
     case "protection":
       return { ...next, protection: action.state };
     case "incoming":
       return next; // the phone screens the number (useCall) and dispatches "screened"
     case "intervention":
-      return { ...next, intervening: true, warning: false };
+      return { ...next, intervening: true, warning: false, checking: false };
     case "alert":
       return { ...next, alert: { alertId: action.alert_id, summary: action.summary, cueTypes: action.cue_types, contacts: action.contacts } };
     case "ended":

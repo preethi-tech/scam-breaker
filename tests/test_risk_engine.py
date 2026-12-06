@@ -1,10 +1,10 @@
 from collections import defaultdict
 
 import pytest
-from conftest import SCENARIOS, FakeClock
+from conftest import SCENARIOS, FakeClock, expected
 
 from server.guardian_agent import scripted_assessment
-from server.risk_engine import CUE_TYPES, NONE, SPEAK, WARN, Assessment, RiskEngine
+from server.risk_engine import CHECK, CUE_TYPES, NONE, SPEAK, USER_RESPONSES, WARN, Assessment, RiskEngine
 from server.risk_engine import SCENARIOS as SCAM_KINDS
 
 
@@ -113,18 +113,21 @@ def test_cooldown_suppresses_intervention_for_three_minutes():
 # ---- batch metrics over labelled scenarios ----
 
 def test_scenarios_are_well_formed():
-    assert len(SCENARIOS) == 36
-    assert len({s["id"] for s in SCENARIOS}) == 36
-    assert sum(s["label"] == "genuine" for s in SCENARIOS) == 15
+    assert len(SCENARIOS) == 45
+    assert len({s["id"] for s in SCENARIOS}) == 45
+    assert sum(s["label"] == "genuine" for s in SCENARIOS) == 18
     assert {s["language"] for s in SCENARIOS} == {"en", "hi", "ta", "hinglish"}
     for s in SCENARIOS:
         assert s["label"] in {"genuine", "scam"}
         assert s["scenario"] in SCAM_KINDS and (s["scenario"] == "none") == (s["label"] == "genuine")
+        assert expected(s) in ({"speak", "check"} if s["label"] == "scam" else {"silent"})
         for turn in s["turns"]:
             assert turn["speaker"] in {"caller", "user"} and turn["text"]
             assert all(c in CUE_TYPES and 0 <= conf <= 1 for c, conf in turn["cues"])
-            # Cues come only from the caller leg: the user's speech is never analysed.
+            # Tactics are the caller's; the user's side is labelled with a response instead.
             assert turn["speaker"] == "caller" or not turn["cues"]
+            assert turn.get("response", "NONE") in USER_RESPONSES
+            assert turn["speaker"] == "user" or "response" not in turn
             # Genuine calls carry literal cues at low confidence only, as the prompt asks.
             assert s["label"] == "scam" or all(conf < 0.5 for _, conf in turn["cues"])
 
@@ -134,6 +137,8 @@ def scripted_decisions(scenario: dict) -> list[str]:
     eng, heard, decisions = RiskEngine("s1", clock=FakeClock()), [], []
     for turn in scenario["turns"]:
         if turn["speaker"] != "caller":
+            if (response := turn.get("response", "NONE")) != "NONE":
+                decisions.append(eng.assess(scripted_assessment(heard, scenario["scenario"], response))[0])
             continue
         heard += [c for c, conf in turn["cues"] if conf >= eng.min_confidence and c not in heard]
         decisions.append(eng.assess(scripted_assessment(heard, scenario["scenario"]))[0])
@@ -143,10 +148,14 @@ def scripted_decisions(scenario: dict) -> list[str]:
 def test_scenario_set_false_positive_rate_and_recall():
     by_lang: dict[str, dict[str, int]] = defaultdict(lambda: {"genuine": 0, "fp": 0, "scam": 0, "hit": 0})
     for s in SCENARIOS:
-        spoke = SPEAK in scripted_decisions(s)
+        decisions = scripted_decisions(s)
+        spoke, checked = SPEAK in decisions, CHECK in decisions
         row = by_lang[s["language"]]
         row[s["label"]] += 1
-        row["fp" if s["label"] == "genuine" else "hit"] += spoke
+        if s["label"] == "genuine":
+            row["fp"] += spoke or checked
+        else:
+            row["hit"] += spoke if expected(s) == "speak" else checked and not spoke
     print(f"\n{'language':<10}{'genuine':>8}{'spoken FP':>10}{'scams':>7}{'recall':>8}")
     for lang, r in sorted(by_lang.items()):
         recall = r["hit"] / r["scam"] if r["scam"] else float("nan")
@@ -154,5 +163,5 @@ def test_scenario_set_false_positive_rate_and_recall():
     fp = sum(r["fp"] for r in by_lang.values())
     hits = sum(r["hit"] for r in by_lang.values())
     scams = sum(r["scam"] for r in by_lang.values())
-    assert fp == 0, "spoken false positive on a genuine call"
+    assert fp == 0, "a genuine call was interrupted"
     assert hits / scams >= 0.95

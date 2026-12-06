@@ -333,7 +333,7 @@ def create_app(
                 if pcm is not None and solo_call is not None:
                     await call.bridge.caller_audio(pcm)  # one-device test: this audio plays the caller
                 elif pcm is not None:
-                    await call.bridge.user_audio(pcm)  # to the caller only; never to the guardian
+                    await call.bridge.user_audio(pcm)  # to the caller; to the guardian too with HEAR_USER
                 elif kind in ("stop", "not_a_scam"):
                     await call.tools.user_stop()
                 elif kind == "hangup":

@@ -1,6 +1,6 @@
 # ScamBreaker
 
-**A silent AI guardian for phone calls in India.** It listens to the caller, never to you. When the call turns into
+**A silent AI guardian for phone calls in India.** It listens to the whole call and keeps none of it. When the call turns into
 a scam (digital arrest, fake KYC, investment and task-job scams, sextortion, fake customer care and more), it puts
 the caller on hold and whispers a warning that only you can hear. Then it alerts your family and drafts your 1930
 cybercrime report. It keeps no audio and no words from the call.
@@ -13,8 +13,8 @@ Firestore. Hindi, Tamil, English and Hinglish.
 ```mermaid
 flowchart LR
     C[Caller's phone] -- caller audio --> B[Bridge]
-    U[Your phone] -- your voice: to the caller only --> B
-    B -- caller audio only --> G["Gemini Live guardian<br/>(ADK, Vertex AI asia-south1)<br/>silent; judges the whole call"]
+    U[Your phone] -- your voice --> B
+    B -- "both sides, mixed;<br/>never while warning you" --> G["Gemini Live guardian<br/>(ADK, Vertex AI asia-south1)<br/>silent; judges the whole call"]
     G -- "assess_call: verdict, scam type,<br/>stage, evidence, confidence" --> R[Rules engine]
     R -- warn --> S[Your screen: warning card]
     R -- speak --> A{Audio gate}
@@ -35,12 +35,20 @@ flowchart LR
    - The audio gate opens only when the rules say speak, and it can write only to your side of the call.
    - The caller is put on hold and hears nothing.
    - A recorded warning plays at once, then Gemini adds one calm sentence in your language.
-4. **Nothing is kept from the call.** Only labels such as `THREAT` with a time, saved after the warning so a
+4. **It hears both sides, and treats them differently.** The caller's words are the evidence. Your side tells it
+   whether you are checking ("let me video call you first") or complying ("the OTP is..."). Sounding as if you
+   know the caller never lowers the risk: voices are cloned, and "this is my new number" is how the scam starts.
+5. **"Someone you know, on a new number" gets a check, not an alarm.** A relative or friend asking for money in a
+   hurry uses the same words as the scam. So, unless the caller also threatens, claims authority, asks for a code or
+   an app, or keeps you on the line, ScamBreaker keeps the risk at medium, shows "Check who is calling", and says
+   once, without putting anyone on hold: "Before you send any money, call them back on the number you have saved,
+   or video call them." If you are already checking, it only shows the card.
+6. **Nothing is kept from the call.** Only labels such as `THREAT` with a time, saved after the warning so a
    database write never delays it, and deleted after 7 days. See [docs/PRIVACY.md](docs/PRIVACY.md).
-5. **Your family's calls stay private.** By default only unknown numbers are protected. Saved contacts are not
+7. **Your family's calls stay private.** By default only unknown numbers are protected. Saved contacts are not
    listened to, unless they were saved in the last week (scammers ask you to save their number). The phone decides
    from its own contacts, which are never sent to the server, and "Protect this call" turns it on mid-call.
-6. **Never protected in name only.** If the Gemini stream drops, you see "Protection paused" while it reconnects,
+8. **Never protected in name only.** If the Gemini stream drops, you see "Protection paused" while it reconnects,
    and "Protection is off" if it cannot. The call itself always goes on.
 
 ## Results

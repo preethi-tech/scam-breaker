@@ -8,7 +8,8 @@ Usage:
 Writes raw 16-bit little-endian mono PCM to tests/fixtures/ (git-ignored):
   <scenario_id>/<NN>_<speaker>.pcm   16 kHz, one file per turn (caller: male voice, user: female voice)
   notice_en.pcm, notice_hi.pcm       16 kHz, "AI scam protection is active for this call."
-  intervention_<en|hi|ta>.pcm        24 kHz, the offline whisper used by the scripted guardian
+  intervention_<en|hi|ta>.pcm        24 kHz, the recorded warning, played the instant an intervention starts
+  nudge_<en|hi|ta>.pcm               24 kHz, "call them back on their saved number first", for "check first" calls
 All voices are synthetic; no real person's voice or call is used.
 """
 import argparse
@@ -20,7 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from server.guardian_agent import INTERVENTION_LINES  # noqa: E402
+from server.guardian_agent import INTERVENTION_LINES, NUDGE_LINES  # noqa: E402
 from server.mock_call_streamer import FIXTURES_DIR, NOTICE_TEXT, turn_fixture  # noqa: E402
 from server.scenarios import SCENARIOS  # noqa: E402
 
@@ -49,6 +50,8 @@ def plan(root: Path) -> list[Job]:
         jobs.append(Job(root / f"notice_{lang}.pcm", text, LANGUAGE_CODES[lang], "FEMALE", 16_000))
     for lang, text in INTERVENTION_LINES.items():
         jobs.append(Job(root / f"intervention_{lang}.pcm", text, LANGUAGE_CODES[lang], "FEMALE", 24_000))
+    for lang, text in NUDGE_LINES.items():
+        jobs.append(Job(root / f"nudge_{lang}.pcm", text, LANGUAGE_CODES[lang], "FEMALE", 24_000))
     return jobs
 
 

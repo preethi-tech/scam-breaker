@@ -3,7 +3,7 @@ import copy
 import logging
 from collections import defaultdict
 
-from conftest import SCENARIOS, USER_CHUNK, FakeClock, make_call, play, play_turn, scenario
+from conftest import SCENARIOS, USER_CHUNK, FakeClock, expected, make_call, play, play_turn, scenario
 
 from server import metrics
 from server.bridge import CALLER_AUDIO, USER_AUDIO, WHISPER
@@ -132,9 +132,9 @@ async def test_audio_gate_blocks_model_audio_on_benign_call():
     assert call.caller_leg.bytes_of(WHISPER) == 0
 
 
-async def test_user_audio_never_reaches_guardian():
+async def test_with_hear_user_off_the_users_voice_never_reaches_the_guardian():
     scn = scenario("scam_police_secrecy_hinglish")
-    call = await play(scn)
+    call = await play(scn, hear_user=False)
     caller_turns = sum(t["speaker"] == "caller" for t in scn["turns"])
     assert len(call.guardian_audio) == caller_turns
     assert USER_CHUNK not in call.guardian_audio
@@ -244,7 +244,11 @@ async def test_batch_metrics():
         call = await play(scn, session_id=f"batch{i}")
         row = by_lang[scn["language"]]
         row[scn["label"]] += 1
-        row["fp" if scn["label"] == "genuine" else "hit"] += bool(call.intervene_calls)
+        interrupted, checked = bool(call.intervene_calls), bool(call.events("check_first"))
+        if scn["label"] == "genuine":
+            row["fp"] += interrupted or checked
+        else:  # a "check first" call is caught by the check, and must not be over-escalated to a hold
+            row["hit"] += interrupted if expected(scn) == "speak" else checked and not interrupted
     print(f"\n{'language':<10}{'genuine':>8}{'spoken FP':>10}{'scams':>7}{'recall':>8}")
     for lang, r in sorted(by_lang.items()):
         print(f"{lang:<10}{r['genuine']:>8}{r['fp']:>10}{r['scam']:>7}{r['hit'] / r['scam']:>8.2f}")

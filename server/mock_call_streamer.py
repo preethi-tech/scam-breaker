@@ -2,7 +2,7 @@
 
 Audio mode: if tests/fixtures/<scenario_id>/<NN>_<speaker>.pcm exists (16 kHz, 16-bit, mono, made by
 scripts/synthesize_scenarios.py), the caller's audio is streamed through the bridge, so it reaches the guardian
-and the user, and the user's audio reaches only the caller. Text mode: if a fixture is missing, the caller's
+and the user, and the user's audio reaches the caller (and the guardian, with HEAR_USER). Text mode: if a fixture is missing, the caller's
 line is sent to the guardian as text, so the demo still runs without fixtures.
 
 The UI channel carries JSON events and binary audio frames: one tag byte, then 16-bit little-endian PCM.
@@ -15,14 +15,14 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from server import metrics
-from server.bridge import CALLER_AUDIO, NOTICE, USER_AUDIO, WHISPER, Bridge, Leg
+from server.bridge import CALLER_AUDIO, NOTICE, NUDGE, USER_AUDIO, WHISPER, Bridge, Leg
 from server.guardian_agent import INTERVENTION_LANGUAGE, GeminiLiveBackend, GuardianBackend, create_backend
 from server.mock_bank_api import send_alert
 from server.repository import Repository
 from server.tools import SessionTools
 
 FIXTURES_DIR = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
-FRAME_TAGS = {CALLER_AUDIO: 1, WHISPER: 2, NOTICE: 3, USER_AUDIO: 4}  # first byte of every binary frame
+FRAME_TAGS = {CALLER_AUDIO: 1, WHISPER: 2, NOTICE: 3, USER_AUDIO: 4, NUDGE: 5}  # first byte of every binary frame
 CALLER_RATE = 16_000
 CHUNK_BYTES = CALLER_RATE * 2 // 10  # 100 ms of 16 kHz 16-bit mono
 TRAILING_SILENCE = b"\x00\x00" * CALLER_RATE  # 1 s, so the model's voice-activity detection ends the turn
@@ -158,6 +158,13 @@ async def build_call(
         whisper_pcm=whisper,
     )
     tools.intervene = guardian.send_intervene
+    nudge = read_fixture(fixtures_dir / f"nudge_{INTERVENTION_LANGUAGE[scenario['language']]}.pcm")
+    if nudge:
+        async def play_nudge() -> bool:
+            await bridge.play_nudge(nudge)
+            return True
+
+        tools.nudge = play_nudge
     await repo.start_session(session_id, user_id)
     if listen:
         bridge.guardian = guardian
@@ -216,7 +223,7 @@ async def play_notice(call: ActiveCall, to_caller: bool = True) -> None:
 
 
 async def run_scenario(call: ActiveCall, pace: float = 1.0, show_script: bool = True, realtime: bool = True) -> None:
-    """Feed every turn to the guardian. User speech never reaches the model.
+    """Feed every turn to the guardian: the caller's, and the user's too with HEAR_USER.
 
     With recordings, Gemini hears the call in real time and nothing waits for it, as on a live call; only at the
     end do we wait for its last reports. Injected text has no timing of its own, so each line waits for the
@@ -234,8 +241,10 @@ async def run_scenario(call: ActiveCall, pace: float = 1.0, show_script: bool = 
                                       "speaker": turn["speaker"], "text": turn["text"]})
         pcm = read_fixture(turn_fixture(call.fixtures_dir, call.scenario["id"], index, turn["speaker"]))
         if turn["speaker"] != "caller":
-            if pcm:
-                await stream_pcm(call.bridge.user_audio, pcm, realtime)
+            if pcm:  # the guardian hears the user too (HEAR_USER); the silence lets it hear the turn end
+                await stream_pcm(call.bridge.user_audio, pcm + TRAILING_SILENCE, realtime)
+            if not live:
+                await call.guardian.end_user_turn()  # the scripted backend reports a labelled user response
             continue
         if pcm:
             await stream_pcm(call.bridge.caller_audio, pcm + TRAILING_SILENCE, realtime)

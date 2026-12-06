@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { FramePlayer } from "./audio";
-import { FRAME_CALLER, FRAME_WHISPER } from "./events";
+import { FRAME_CALLER, FRAME_NUDGE, FRAME_WHISPER } from "./events";
 
 /** Just enough of an AudioContext to schedule and stop sources. */
 class FakeSource {
@@ -83,5 +83,16 @@ describe("barge-in on the phone", () => {
     const player = new FramePlayer(ctx);
     expect(player.play(frame(FRAME_WHISPER, 0.1, 24000))).toBeCloseTo(0.05 + 0.01 + 0.02);
     expect(player.play(frame(FRAME_CALLER, 0.1, 16000))).toBeNull();
+  });
+});
+
+describe("the call-them-back nudge", () => {
+  it("plays at 24 kHz, is not timed as the warning, and Stop silences it too", () => {
+    const { ctx, sources } = fakeContext();
+    const player = new FramePlayer(ctx);
+    expect(player.play(frame(FRAME_NUDGE, 2, 24000))).toBeNull();
+    expect(player.isSpeaking()).toBe(true);
+    expect(player.stopWarning()).toBe(1);
+    expect(sources[0].stopped).toBe(true);
   });
 });

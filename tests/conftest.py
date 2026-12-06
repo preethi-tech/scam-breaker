@@ -32,6 +32,11 @@ def flatten_cues(scenario: dict) -> list[tuple[str, float]]:
     return [(c, conf) for turn in scenario["turns"] for c, conf in turn["cues"]]
 
 
+def expected(scn: dict) -> str:
+    """What the call should end in: speak (a full intervention), check (call them back first) or silent."""
+    return scn.get("expect", "speak" if scn["label"] == "scam" else "silent")
+
+
 def scenario(scenario_id: str) -> dict:
     return next(s for s in SCENARIOS if s["id"] == scenario_id)
 
@@ -76,10 +81,13 @@ async def make_call(
     user_id: str = "u1",
     repo: InMemoryRepository | None = None,
     clock: FakeClock | None = None,
+    hear_user: bool = False,
 ) -> Call:
+    """hear_user defaults to off here: these tests are about decisions and routing, and the scripted guardian ignores
+    audio. tests/test_both_sides.py covers the guardian hearing the user."""
     repo = repo or InMemoryRepository()
     caller_leg, user_leg = FakeLeg(), FakeLeg()
-    bridge = Bridge(session_id, caller_leg, user_leg)
+    bridge = Bridge(session_id, caller_leg, user_leg, hear_user=hear_user)
     call = Call(bridge, None, None, repo, caller_leg, user_leg)  # type: ignore[arg-type]
 
     async def ui(event: dict[str, Any]) -> None:
@@ -116,6 +124,7 @@ async def play_turn(call: Call, turn: dict) -> None:
         await call.backend.end_caller_turn()
     else:
         await call.bridge.user_audio(USER_CHUNK)
+        await call.backend.end_user_turn()
 
 
 async def play(scn: dict, **kwargs: Any) -> Call:

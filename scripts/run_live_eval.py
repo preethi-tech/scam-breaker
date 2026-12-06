@@ -8,10 +8,15 @@ Usage:
   python scripts/run_live_eval.py --noise babble --snr 10 --phone-line --loss 0.02   # a noisy, narrowband line
 
 Reports, per scenario and in total:
-  detection rate        scam calls that got a warning or the spoken intervention
-  intervention rate     scam calls that got the spoken intervention
+  detection rate        scam calls that got any response: a warning, a check or the spoken intervention
+  caught as expected    each scam got its labelled response: the spoken intervention, or for "someone you know,
+                        new number" calls without escalation, the check (the intervention also counts there)
+  intervention rate     scam calls labelled for the spoken intervention that got it
+  check rate            "someone you know" scams labelled for a check that got one (or the intervention)
+  over-escalated        "someone you know" scams labelled for a check that got the full hold and warning
   warning false alarms  genuine calls that got the on-screen warning only
-  spoken false alarms   genuine calls where the guardian spoke to the user
+  check false alarms    genuine calls that got the "check who is calling" card; nudge: and the spoken line
+  spoken false alarms   genuine calls where the guardian put the caller on hold and spoke to the user
   scam type accuracy    scam calls whose assessed kind of scam matches the label
   final verdict         the model's last verdict on each call (NORMAL, UNCLEAR, LIKELY_SCAM, SCAM)
   scam evidence recall  labelled tactics the model gave as evidence on scam calls; extra ones are listed too
@@ -23,7 +28,8 @@ Reports, per scenario and in total:
                         the warning. Network and device hops need a real phone: see the call summary in the app.
   round trips           assess_call tool calls, and model audio the gate dropped (speech nobody asked for:
                         wasted output and a sign of extra turns)
-  cost                  model tokens, caller audio minutes, and a price if EVAL_USD_PER_AUDIO_MINUTE is set
+  cost                  model tokens, audio minutes the guardian heard (both sides), and a price if
+                        EVAL_USD_PER_AUDIO_MINUTE is set
 
 Line conditions (scripts/call_conditions.py) are applied to the caller's audio in memory as it streams, so the
 guardian and the user hear the noisy line; timing labels use the clean audio, so lags stay comparable.
@@ -77,7 +83,10 @@ class CallResult:
     label: str
     conditions: str  # the line: clean, or noise, phone line and packet loss
     input: str  # "audio" (fixtures, realistic timing) or "text" (injected lines)
+    expect: str  # the labelled response: speak, check or silent
     warned: bool
+    checked: bool
+    nudged: bool
     intervened: bool
     max_score: int
     final_verdict: str | None  # the model's last verdict on the call
@@ -109,6 +118,7 @@ class CallTap:
         self.speech_end: dict[int, float] = {}  # caller turn index -> time of its last voiced chunk
         self.assessments: list[tuple[Assessment, float]] = []  # (assessment, time)
         self.intervened_at: float | None = None
+        self.nudged = False
 
     def attach(self, call: ActiveCall, line: LineSimulator | None = None) -> None:
         call.channel.listeners.append(self._on_event)
@@ -132,6 +142,8 @@ class CallTap:
             self.turn = event["n"] - 1
         elif event["type"] == "intervention" and self.intervened_at is None:
             self.intervened_at = time.perf_counter()
+        elif event["type"] == "check_first":
+            self.nudged = self.nudged or event["nudge"]
 
 
 def labelled_cues(scenario: dict[str, Any]) -> list[tuple[int, str]]:
@@ -156,10 +168,15 @@ def label_speak_turn(scenario: dict[str, Any]) -> int | None:
     return None
 
 
-def caller_audio_seconds(scenario: dict[str, Any], fixtures_dir: Path) -> float:
+def expected_response(scenario: dict[str, Any]) -> str:
+    return scenario.get("expect", "speak" if scenario["label"] == "scam" else "silent")
+
+
+def heard_audio_seconds(scenario: dict[str, Any], fixtures_dir: Path) -> float:
+    """Audio the guardian hears: both sides (HEAR_USER) or the caller's only."""
     total = 0
     for index, turn in enumerate(scenario["turns"]):
-        if turn["speaker"] != "caller":
+        if turn["speaker"] != "caller" and not settings.hear_user:
             continue
         path = fixtures_dir / scenario["id"] / f"{index:02d}_{turn['speaker']}.pcm"
         total += path.stat().st_size if path.is_file() else 0
@@ -217,7 +234,10 @@ async def run_one(
         label=scenario["label"],
         conditions=conditions.label(),
         input="audio" if has_audio(fixtures_dir, scenario) else "text",
+        expect=expected_response(scenario),
         warned=call.tools.warned,
+        checked=call.tools.checked,
+        nudged=tap.nudged,
         intervened=call.tools.intervened,
         max_score=call.tools.max_score,
         final_verdict=acted[-1].verdict if acted else None,
@@ -229,7 +249,7 @@ async def run_one(
         extra=sorted(set(first_report) - set(expected)),
         tool_calls=len(tap.assessments),
         dropped_model_audio=call.bridge.gate.dropped_chunks,
-        audio_seconds=round(caller_audio_seconds(scenario, fixtures_dir), 1),
+        audio_seconds=round(heard_audio_seconds(scenario, fixtures_dir), 1),
         hops_ms={k: v for k, v in timing.items() if k in SERVER_HOPS},
         first_cue_ms=timing.get("first_cue_ms"),
         speak_ms=timing.get("speak_ms"),
@@ -267,6 +287,11 @@ def verdict_counts(results: list[CallResult]) -> dict[str, int]:
 def summarise(results: list[CallResult]) -> dict[str, Any]:
     scams = [r for r in results if r.label == "scam"]
     genuine = [r for r in results if r.label == "genuine"]
+    to_speak = [r for r in scams if r.expect == "speak"]
+    to_check = [r for r in scams if r.expect == "check"]
+
+    def caught(r: CallResult) -> bool:
+        return r.intervened if r.expect == "speak" else r.checked or r.intervened
 
     def rate(hits: int, total: int) -> float | None:
         return round(hits / total, 3) if total else None
@@ -280,9 +305,14 @@ def summarise(results: list[CallResult]) -> dict[str, Any]:
         "failed_streams": sum(r.failed is not None for r in results),
         "scam_calls": len(scams),
         "genuine_calls": len(genuine),
-        "detection_rate": rate(sum(r.warned or r.intervened for r in scams), len(scams)),
-        "intervention_rate": rate(sum(r.intervened for r in scams), len(scams)),
+        "detection_rate": rate(sum(r.warned or r.checked or r.intervened for r in scams), len(scams)),
+        "caught_as_expected_rate": rate(sum(caught(r) for r in scams), len(scams)),
+        "intervention_rate": rate(sum(r.intervened for r in to_speak), len(to_speak)),
+        "check_rate": rate(sum(r.checked or r.intervened for r in to_check), len(to_check)),
+        "over_escalated_checks": sum(r.intervened for r in to_check),
         "warning_false_alarm_rate": rate(sum(r.warned and not r.intervened for r in genuine), len(genuine)),
+        "check_false_alarm_rate": rate(sum(r.checked for r in genuine), len(genuine)),
+        "nudge_false_alarm_rate": rate(sum(r.nudged for r in genuine), len(genuine)),
         "spoken_false_alarm_rate": rate(sum(r.intervened for r in genuine), len(genuine)),
         "scam_type_accuracy": rate(sum(r.assessed_scenario == r.scenario_label for r in scams), len(scams)),
         "final_verdicts_scam": verdict_counts(scams),
@@ -299,8 +329,8 @@ def summarise(results: list[CallResult]) -> dict[str, Any]:
             for hop in SERVER_HOPS
             if (vals := [r.hops_ms[hop] for r in scams if hop in r.hops_ms])
         },
-        "intervention_rate_by_run": {
-            run: rate(sum(r.intervened for r in scams if r.run == run), sum(r.run == run for r in scams))
+        "caught_as_expected_by_run": {
+            run: rate(sum(caught(r) for r in scams if r.run == run), sum(r.run == run for r in scams))
             for run in sorted({r.run for r in results})
         },
         "spoken_false_alarms_by_run": {
@@ -311,7 +341,7 @@ def summarise(results: list[CallResult]) -> dict[str, Any]:
         "prompt_tokens": sum(r.prompt_tokens for r in results),
         "response_tokens": sum(r.response_tokens for r in results),
         "thinking_tokens": sum(r.thinking_tokens for r in results),
-        "caller_audio_minutes": round(audio_minutes, 2),
+        "heard_audio_minutes": round(audio_minutes, 2),
         "estimated_cost_usd": (
             round(audio_minutes * float(price), 4) if price else "not priced: set EVAL_USD_PER_AUDIO_MINUTE"
         ),
@@ -319,8 +349,8 @@ def summarise(results: list[CallResult]) -> dict[str, Any]:
 
 
 def print_report(results: list[CallResult], summary: dict[str, Any]) -> None:
-    head = [("scenario", 32), ("warn", 6), ("speak", 6), ("score", 6), ("verdict", 12), ("scam type", 22),
-            ("calls", 6), ("drop", 6)]
+    head = [("scenario", 40), ("warn", 6), ("check", 7), ("speak", 6), ("score", 6), ("verdict", 12),
+            ("scam type", 22), ("calls", 6), ("drop", 6)]
     print("".join(f"{name:<{width}}" for name, width in head) + f"{'cue lag':>9}{'speak lag':>10}  missed / extra")
     multi = len({r.run for r in results}) > 1
     for r in results:
@@ -331,8 +361,9 @@ def print_report(results: list[CallResult], summary: dict[str, Any]) -> None:
             kind += " (x)"
         if r.failed:
             cues = f"STREAM FAILED ({r.failed}) {cues}"
+        check = ("nudge" if r.nudged else "card") if r.checked else "-"
         print(
-            f"{name:<32}{'yes' if r.warned else '-':<6}{'yes' if r.intervened else '-':<6}{r.max_score:<6}"
+            f"{name:<40}{'yes' if r.warned else '-':<6}{check:<7}{'yes' if r.intervened else '-':<6}{r.max_score:<6}"
             f"{r.final_verdict or '-':<12}{kind:<22}{r.tool_calls:<6}{r.dropped_model_audio:<6}"
             f"{_ms(median(r.cue_lag_ms)):>9}{_ms(r.speak_lag_ms):>10}  {cues}"
         )

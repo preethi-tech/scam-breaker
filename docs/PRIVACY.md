@@ -11,7 +11,7 @@ never audio and never words, and those labels delete themselves after 7 days.
 | Audio | Goes to the AI guardian (Gemini)? | Kept? |
 |---|---|---|
 | The **caller's** voice | Yes, streamed live for analysis | No |
-| **Your** voice | **Never**: it goes only to the caller | No |
+| **Your** voice | Yes, streamed live and mixed with the caller's, so it can tell checking from complying. Never while ScamBreaker is speaking to you | No |
 | The spoken warning | It is played to you only; the caller never hears it | No |
 
 - **Saved contacts are not listened to** by default. Only unknown numbers, and contacts saved in the last 7 days,
@@ -20,6 +20,10 @@ never audio and never words, and those labels delete themselves after 7 days.
 - **Your contacts stay on your phone.** The phone decides whether to protect a call; the server is told only yes or
   no. In the web prototype there is no phone network, so the caller types their number and it passes through the
   server, in memory only, to the protected phone. It is never stored or logged (the proof below checks this).
+- **Why your side too:** the same words ("bhai, paise bhej de, mummy ko mat batana") come from a real cousin and from
+  a scammer. Your side shows whether you are checking (a video call, calling back on the saved number) or doing what
+  the caller asks (reading out an OTP). It is analysed like the caller's: live, never stored, never transcribed. A
+  deployment can switch it off with `HEAR_USER=false`, which brings back caller-only analysis.
 - Gemini Live runs on Google Cloud Vertex AI in **Mumbai (asia-south1)**.
 - Transcription is switched off in both directions, and the agent framework is set not to save audio
   (`input_audio_transcription=None`, `output_audio_transcription=None`, `save_live_blob=False`, checked by tests).
@@ -101,8 +105,11 @@ Both are in transit, not stored.
   - Analysing the call on Google Cloud exposes more than analysing it on the phone would.
   - We accept that for now because no on-phone model today understands scam conversations in Hindi, Tamil and
     English with this accuracy.
-  - We limit the exposure: nothing is stored, the data is minimal, it is processed in India, and only the
-    caller's side is analysed.
+  - We limit the exposure: nothing is stored, the data is minimal, it is processed in India, and saved contacts
+    are not analysed by default.
+- **Hearing your side too.** It makes the guardian fairer to genuine family calls and quicker to catch a user who
+  is about to share an OTP, at the cost of sending your voice to the analysis as well as the caller's. Your voice
+  is treated exactly as the caller's: live only, never kept. `HEAR_USER=false` turns it off.
 - **Google's handling** of what is sent to Gemini is governed by the Google Cloud terms for Vertex AI. Before any
   launch we will review the current Vertex AI data-governance terms, including any caching or abuse-monitoring
   settings, and turn off anything not needed.
@@ -121,6 +128,6 @@ We do not claim compliance; that needs a legal review before launch.
 |---|---|
 | Consent | You turn protection on and choose which calls; the notice plays when protection starts on a call |
 | Purpose limitation | Data is used only to warn you, alert your family and draft your report |
-| Data minimisation | Labels only: no audio, no words; the caller's side only; saved contacts not analysed by default |
+| Data minimisation | Labels only: no audio, no words kept; saved contacts not analysed by default |
 | Storage limitation | 7-day automatic deletion; Delete Everything at any time |
 | Security | Server-only database access, anonymous sign-in, no keys in the code, processing in India |

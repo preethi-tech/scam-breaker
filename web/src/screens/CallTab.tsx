@@ -30,7 +30,7 @@ export function CallTab({ controls, backend, initialCode, summary }:
       </div>
       <Card className="space-y-3">
         <p className="flex items-center gap-2 text-lg font-semibold"><Icon name="shield" className="h-6 w-6 text-sky-400" /> Protect my call</p>
-        <p className="text-slate-300">You get a code. ScamBreaker listens to the caller only, and warns you alone.</p>
+        <p className="text-slate-300">You get a code. ScamBreaker listens to the whole call, keeps none of it, and warns you alone.</p>
         <LanguagePicker value={language} onChange={setLanguage} />
         <Button tone="primary" className="w-full" onClick={() => controls.startLive(language, backend)}>Start protected call</Button>
       </Card>

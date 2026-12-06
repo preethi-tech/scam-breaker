@@ -1,11 +1,15 @@
-import { FRAME_CALLER, FRAME_NOTICE, FRAME_USER, FRAME_WHISPER } from "./events";
+import { FRAME_CALLER, FRAME_NOTICE, FRAME_NUDGE, FRAME_USER, FRAME_WHISPER } from "./events";
 
 const RATES: Record<number, number> = {
   [FRAME_CALLER]: 16000,
   [FRAME_NOTICE]: 16000,
   [FRAME_WHISPER]: 24000,
   [FRAME_USER]: 16000,
+  [FRAME_NUDGE]: 24000,
 };
+// ScamBreaker's own voice: Stop silences it, and the mic is paused under it in mic mode.
+const OWN_VOICE = new Set([FRAME_WHISPER, FRAME_NOTICE, FRAME_NUDGE]);
+const STOPPABLE = new Set([FRAME_WHISPER, FRAME_NUDGE]);
 // Voice between the two people must stay close to real time. When the network delivers a burst and playback
 // falls further behind than this, the late frame is dropped (a brief gap) instead of delaying everything after
 // it. The warning and the notice are never dropped.
@@ -55,12 +59,12 @@ export class FramePlayer {
     const heardIn = this.nextTime - this.ctx.currentTime + this.ctx.baseLatency + (this.ctx.outputLatency || 0);
     source.start(this.nextTime);
     this.nextTime += buffer.duration;
-    if (tag === FRAME_WHISPER || tag === FRAME_NOTICE) this.speakingUntil = this.nextTime;
-    if (tag === FRAME_WHISPER) {
+    if (OWN_VOICE.has(tag)) this.speakingUntil = this.nextTime;
+    if (STOPPABLE.has(tag)) {
       this.warning.add(source);
       source.onended = () => this.warning.delete(source);
     }
-    if (tag === FRAME_WHISPER) this.bytes.whisper += frame.byteLength - 1;
+    if (STOPPABLE.has(tag)) this.bytes.whisper += frame.byteLength - 1;
     else this.bytes.caller += frame.byteLength - 1;
     return tag === FRAME_WHISPER ? heardIn : null;
   }

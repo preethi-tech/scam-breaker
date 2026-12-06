@@ -38,6 +38,7 @@ export type UiEvent =
   | { type: "cue"; cue_type: string; confidence: number }
   | { type: "assessment"; verdict: Verdict; scenario: string; stage: string; confidence: number }
   | { type: "warning"; score: number }
+  | { type: "check_first"; score: number; nudge: boolean } // someone familiar on a new number: call them back first
   | { type: "protection"; state: Protection }
   | { type: "incoming"; number: string | null }
   | { type: "intervention"; state: string; language: string }
@@ -51,6 +52,7 @@ export const FRAME_CALLER = 1; // 16 kHz caller audio
 export const FRAME_WHISPER = 2; // 24 kHz model audio, user only
 export const FRAME_NOTICE = 3; // 16 kHz "protection is active" notice
 export const FRAME_USER = 4; // 16 kHz protected user's voice, sent to the caller's device in a live call
+export const FRAME_NUDGE = 5; // 24 kHz "call them back on their saved number first", user only, no hold
 
 // What the caller's device is told in a live call: never risk, cues or alerts.
 export type CallerEvent =

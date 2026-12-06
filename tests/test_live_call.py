@@ -1,5 +1,6 @@
 """Live two-device calls: routing, what the caller's screen may see, rooms and sockets. Scripted backend, no cloud."""
 import asyncio
+import audioop
 import json
 
 import pytest
@@ -60,13 +61,15 @@ async def live(tmp_path, protect: bool = True, number: str | None = None):
 
 async def test_live_routing_matches_the_phone_bridge(tmp_path):
     call, channel, leg, heard = await live(tmp_path)
+    call.bridge.hear_user = True
+    await call.bridge.caller_audio(CALLER_PCM)  # the user has not spoken yet: the caller is heard at once
+    await call.bridge.user_audio(USER_PCM)  # both now talk at once: the guardian gets the two summed
     await call.bridge.caller_audio(CALLER_PCM)
-    await call.bridge.user_audio(USER_PCM)
     to_user, to_caller = drain(channel.queue), drain(leg.queue)
-    assert heard == [CALLER_PCM], "the guardian hears the caller"
-    assert frames(to_user, CALLER_AUDIO) == [CALLER_PCM], "the user hears the caller"
+    assert heard == [CALLER_PCM, audioop.add(CALLER_PCM, USER_PCM, 2)], "the guardian hears the whole call"
+    assert frames(to_user, CALLER_AUDIO) == [CALLER_PCM, CALLER_PCM], "the user hears the caller"
     assert frames(to_caller, USER_AUDIO) == [USER_PCM], "the caller hears the user"
-    assert USER_PCM not in heard, "the user's voice never reaches the guardian"
+    assert USER_PCM not in frames(to_user, USER_AUDIO), "the user is not echoed back"
     started = next(e for e in to_user if isinstance(e, dict) and e["type"] == "started")
     assert (started["input"], started["scenario_id"]) == ("mic", "live")
 

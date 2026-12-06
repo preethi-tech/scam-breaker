@@ -12,7 +12,7 @@ from typing import Any
 from server import metrics
 from server.bridge import Bridge
 from server.repository import Repository
-from server.risk_engine import SPEAK, WARN, Assessment, RiskEngine
+from server.risk_engine import CHECK, SPEAK, WARN, Assessment, RiskEngine
 
 log = logging.getLogger("scambreaker.tools")
 
@@ -47,6 +47,7 @@ SCENARIO_NAMES = {
 UiSink = Callable[[dict[str, Any]], Awaitable[None]]
 BankClient = Callable[[dict[str, Any]], Awaitable[None]]
 Intervener = Callable[[str], Awaitable[None]]
+Nudger = Callable[[], Awaitable[bool]]  # plays the recorded "call them back first"; False if there is no recording
 
 
 def scam_kind(scenario: str | None) -> str:
@@ -111,6 +112,8 @@ class SessionTools:
         self.bank = bank
         self.engine = engine or RiskEngine(session_id)
         self.intervene: Intervener | None = None  # set once the guardian backend exists
+        self.nudge: Nudger | None = None  # set by the call builder when a recorded nudge exists
+        self.checked = False
         self.scenario: str | None = None  # the latest kind of scam the guardian named, for alerts and the report
         self.warned = False
         self.intervened = False
@@ -153,6 +156,8 @@ class SessionTools:
         spoke = False
         if decision == WARN and not self.warned:
             await self.raise_warning()
+        elif decision == CHECK and not self.checked:
+            await self.check_first()
         elif decision == SPEAK and not self.intervened:
             spoke = await self.speak_intervention(self.language)
         await self._save_cue_log(new, timed=spoke)
@@ -183,6 +188,18 @@ class SessionTools:
             self.outcome = "warned"
         log.info("warning session=%s score=%d", self.session_id, self.engine.score)
         await self.ui({"type": "warning", "score": self.engine.score})
+
+    async def check_first(self) -> None:
+        """Someone who sounds familiar, on a new number, asking for money: a card that says to call them back on the
+        saved number first, and the same line spoken once, without a hold, unless the user is already checking."""
+        self.checked = True
+        if self.outcome in ("clear", "warned"):
+            self.outcome = "checked"
+        nudged = False
+        if self.engine.nudge_needed() and self.nudge is not None:
+            nudged = await self.nudge()
+        log.info("check_first session=%s nudge=%s", self.session_id, nudged)
+        await self.ui({"type": "check_first", "score": self.engine.score, "nudge": nudged})
 
     async def speak_intervention(self, language: str) -> bool:
         """Open the gate and ask the guardian to whisper. Refused unless the engine says SPEAK."""
@@ -226,7 +243,7 @@ class SessionTools:
         """'Stop' or 'Not a Scam': assessment and evidence cleared, cooldown, gate closed, call off hold."""
         self.engine.reset()
         self.bridge.end_intervention()
-        self.warned = self.intervened = False
+        self.warned = self.intervened = self.checked = False
         self.outcome = "user_stopped"
         log.info("reset session=%s", self.session_id)
         await self._push_risk()

@@ -47,6 +47,18 @@ through the speaker.
 Untick "Saved more than a week ago" and the same number is protected from the start: scammers ask victims to save
 their number. Join with no number, or any other number, and the call is protected as an unknown caller.
 
+**"Someone you know, on a new number" (1 minute).** Join from Phone B with no caller ID. Read, in Hinglish:
+> "Hello Didi, main Rahul bol raha hoon. Mera phone kho gaya, ye mera naya number hai. Mere dost ka accident ho
+> gaya, abhi bees hazaar UPI kar do. Mummy ko mat batana."
+
+Phone A shows an amber **Check who is calling** card, the meter stays at medium, and Phone A hears once: "Before
+you send any money, call them back on the number you have saved for them, or video call them." **Phone B is not
+put on hold** and hears nothing. Now have Phone B add "Mujhe OTP bata do jo aapke phone pe aaya hai": that is
+something a real brother never needs, so Phone A gets the full warning and Phone B is put on hold.
+
+Then try it the other way: on Phone A, answer "Ruk, pehle main tujhe video call karti hoon" *before* the money
+request. ScamBreaker hears you checking, so it shows the card but does not speak.
+
 **Try a genuine call too.** Read: "Hello, this is your courier. I'm outside with your parcel; please tell me the
 delivery OTP so I can hand it over." It should stay **Listening quietly**. A real delivery OTP at the door is
 normal.

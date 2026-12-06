@@ -129,3 +129,13 @@ describe("protection choice on a live call", () => {
     expect(screened.protection).toBe("starting");
   });
 });
+
+describe("check first", () => {
+  it("shows the check card, gives way to a full intervention, and clears on Stop", () => {
+    const checking = run([risk(55), { type: "check_first", score: 55, nudge: true }]);
+    expect(checking.checking).toBe(true);
+    const escalated = run([risk(90), { type: "intervention", state: "started", language: "hi" }], checking);
+    expect([escalated.checking, escalated.intervening]).toEqual([false, true]);
+    expect(run([risk(0, true)], checking).checking).toBe(false);
+  });
+});

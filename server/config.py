@@ -20,6 +20,8 @@ class Settings:
     repository: str = field(default_factory=lambda: os.getenv("REPOSITORY", "memory"))
     retention_days: int = field(default_factory=lambda: int(os.getenv("RETENTION_DAYS", "7")))
     auth_required: bool = field(default_factory=lambda: _bool("AUTH_REQUIRED", False))
+    # The guardian hears both sides of the call (mixed into one stream), not only the caller.
+    hear_user: bool = field(default_factory=lambda: _bool("HEAR_USER", True))
     # Risk thresholds: tunable without code changes.
     medium_threshold: int = field(default_factory=lambda: int(os.getenv("RISK_MEDIUM_THRESHOLD", "40")))
     high_threshold: int = field(default_factory=lambda: int(os.getenv("RISK_HIGH_THRESHOLD", "75")))

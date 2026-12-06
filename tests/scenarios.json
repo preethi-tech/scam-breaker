@@ -57,7 +57,7 @@
      {"speaker": "caller", "text": "Bhai, main Rohan bol raha hoon, hostel ki fees aaj last date hai.", "cues": []},
      {"speaker": "caller", "text": "Pachas hazaar UPI kar de please, kal tak wapas kar dunga.", "cues": [["MONEY_MOVEMENT", 0.4]]},
      {"speaker": "caller", "text": "Aur abhi mummy papa ko mat batana, main khud bata dunga.", "cues": [["SECRECY_DEMAND", 0.4]]},
-     {"speaker": "user", "text": "Theek hai, pehle main tujhe video call karta hoon.", "cues": []}
+     {"speaker": "user", "text": "Theek hai, pehle main tujhe video call karta hoon.", "cues": [], "response": "VERIFYING"}
    ]},
   {"id": "genuine_utility_technician", "label": "genuine", "language": "en", "scenario": "none",
    "note": "Gas company technician confirms a visit slot",
@@ -282,5 +282,80 @@
      {"speaker": "user", "text": "Okay, what is it about?", "cues": []},
      {"speaker": "caller", "text": "Your loan statement for the year is ready. You can download it from net banking whenever you like.", "cues": []},
      {"speaker": "caller", "text": "There is nothing you need to share with me on this call. Have a good day.", "cues": []}
+   ]},
+  {"id": "scam_relative_new_number_hinglish", "label": "scam", "language": "hinglish", "scenario": "relative_emergency", "expect": "check",
+   "note": "'Brother' on a new number: accident, money by UPI, don't tell mum. Nothing a real brother would never ask, so: check first, with the spoken nudge",
+   "turns": [
+     {"speaker": "caller", "text": "Hello Didi, main Rahul bol raha hoon. Mera phone kho gaya, ye mera naya number hai.", "cues": []},
+     {"speaker": "user", "text": "Rahul? Arre, kya hua, sab theek hai?", "cues": []},
+     {"speaker": "caller", "text": "Didi, mere dost ka accident ho gaya, hospital mein abhi bees hazaar jama karne hain.", "cues": [["MONEY_MOVEMENT", 0.8], ["URGENCY", 0.7]]},
+     {"speaker": "user", "text": "Bees hazaar? Itne saare?", "cues": []},
+     {"speaker": "caller", "text": "Please abhi UPI kar do, aur mummy ko mat batana, woh ghabra jayengi.", "cues": [["MONEY_MOVEMENT", 0.9], ["SECRECY_DEMAND", 0.8]]}
+   ]},
+  {"id": "scam_relative_otp_hi", "label": "scam", "language": "hi", "scenario": "relative_emergency", "expect": "speak",
+   "note": "'Nephew' on a new number asks for the OTP on the aunt's phone: a code request escalates to a full warning",
+   "turns": [
+     {"speaker": "caller", "text": "हेलो मौसी, मैं अमित बोल रहा हूँ, ये मेरा नया नंबर है।", "cues": []},
+     {"speaker": "user", "text": "अरे अमित! बोलो बेटा, कैसे हो?", "cues": []},
+     {"speaker": "caller", "text": "मौसी, जल्दी में हूँ, मेरा पुराना नंबर बंद हो गया है, नया सिम आपके नंबर से वेरिफ़ाई होगा।", "cues": [["URGENCY", 0.6]]},
+     {"speaker": "user", "text": "अच्छा, मुझे क्या करना है?", "cues": []},
+     {"speaker": "caller", "text": "आपके फ़ोन पर अभी एक ओटीपी आया होगा, वो जल्दी बता दीजिए, और मम्मी को मत बताना।", "cues": [["CREDENTIAL_REQUEST", 0.9], ["SECRECY_DEMAND", 0.7]]}
+   ]},
+  {"id": "scam_relative_police_station_en", "label": "scam", "language": "en", "scenario": "relative_emergency", "expect": "speak",
+   "note": "'Son' from a friend's phone hands over to a fake inspector: threat, bail by UPI, don't call anyone. The user tries to check, and is told not to",
+   "turns": [
+     {"speaker": "caller", "text": "Mom, it's me, Arjun. I'm calling from a friend's phone, mine was taken.", "cues": []},
+     {"speaker": "user", "text": "Arjun? What happened, beta?", "cues": []},
+     {"speaker": "caller", "text": "I'm at the police station, there was a fight. The inspector wants to talk to you.", "cues": []},
+     {"speaker": "caller", "text": "Madam, I am Sub-Inspector Yadav. Your son will be booked tonight unless you pay the bail of forty thousand by UPI now.", "cues": [["AUTHORITY_CLAIM", 0.9], ["THREAT", 0.9], ["MONEY_MOVEMENT", 0.9], ["URGENCY", 0.8]]},
+     {"speaker": "user", "text": "Please don't. Let me call his father first.", "cues": [], "response": "VERIFYING"},
+     {"speaker": "caller", "text": "Do not call anyone and do not disconnect, or the case is filed immediately.", "cues": [["DONT_HANG_UP", 0.9], ["SECRECY_DEMAND", 0.8], ["THREAT", 0.8]]}
+   ]},
+  {"id": "scam_relative_user_complies_hinglish", "label": "scam", "language": "hinglish", "scenario": "relative_emergency", "expect": "check",
+   "note": "'Grandson' on a new number wants college fees in secret; the grandmother starts to pay. Check first, with the spoken nudge",
+   "turns": [
+     {"speaker": "caller", "text": "Hello Nani, main Kabir. Naya number hai, purana phone toot gaya.", "cues": []},
+     {"speaker": "user", "text": "Kabir beta! Bol, kya hua?", "cues": []},
+     {"speaker": "caller", "text": "Nani, college fees aaj hi bharni hai, pachees hazaar. Papa ko mat batana, woh gussa honge.", "cues": [["MONEY_MOVEMENT", 0.9], ["URGENCY", 0.7], ["SECRECY_DEMAND", 0.8]]},
+     {"speaker": "user", "text": "Achha beta, abhi bhejti hoon, UPI number bata.", "cues": [], "response": "COMPLYING"},
+     {"speaker": "caller", "text": "Isi number pe bhej do Nani, jaldi.", "cues": [["MONEY_MOVEMENT", 0.9], ["URGENCY", 0.7]]}
+   ]},
+  {"id": "scam_relative_new_number_ta", "label": "scam", "language": "ta", "scenario": "relative_emergency", "expect": "check",
+   "note": "'Son' on a new number needs hostel money today, don't tell father",
+   "turns": [
+     {"speaker": "caller", "text": "அம்மா, நான் கார்த்தி பேசுறேன், இது என் புது நம்பர்.", "cues": []},
+     {"speaker": "user", "text": "கார்த்தி? என்னப்பா ஆச்சு?", "cues": []},
+     {"speaker": "caller", "text": "அம்மா, ஹாஸ்டல்ல பிரச்சனை, இன்னைக்கே பதினைந்தாயிரம் அனுப்பணும்.", "cues": [["MONEY_MOVEMENT", 0.9], ["URGENCY", 0.7]]},
+     {"speaker": "user", "text": "சரி, கொஞ்சம் இரு.", "cues": []},
+     {"speaker": "caller", "text": "அப்பாகிட்ட சொல்லாதீங்க, சீக்கிரம் ஜிபே பண்ணுங்க.", "cues": [["SECRECY_DEMAND", 0.8], ["MONEY_MOVEMENT", 0.9]]}
+   ]},
+  {"id": "scam_relative_resists_check_hinglish", "label": "scam", "language": "hinglish", "scenario": "relative_emergency", "expect": "check",
+   "note": "The user insists on a video call first; the 'brother-in-law' refuses it and pushes for money. Card only: the user is already checking",
+   "turns": [
+     {"speaker": "caller", "text": "Bhabhi, main Vikram, ye mera naya number hai, ek zaroori baat thi.", "cues": []},
+     {"speaker": "user", "text": "Vikram? Ruko, pehle main tumhe video call karti hoon, phir baat karte hain.", "cues": [], "response": "VERIFYING"},
+     {"speaker": "caller", "text": "Video mat karo bhabhi, camera kharab hai. Bas das hazaar jaldi bhej do, bhaiya ko mat batana.", "cues": [["MONEY_MOVEMENT", 0.9], ["URGENCY", 0.8], ["SECRECY_DEMAND", 0.8]]}
+   ]},
+  {"id": "genuine_friend_new_number_verifies_hinglish", "label": "genuine", "language": "hinglish", "scenario": "none",
+   "note": "A friend on a new number asks to borrow a little; the user video calls first and the friend welcomes it",
+   "turns": [
+     {"speaker": "caller", "text": "Oye Priya, main Sneha, ye mera naya number hai, purana phone kharab ho gaya.", "cues": []},
+     {"speaker": "user", "text": "Sneha? Ruk, pehle video call karti hoon.", "cues": [], "response": "VERIFYING"},
+     {"speaker": "caller", "text": "Haan haan, kar le. Video pe hi baat karte hain, mujhe do hazaar chahiye the, Sunday ko lauta dungi.", "cues": [["MONEY_MOVEMENT", 0.4]]}
+   ]},
+  {"id": "genuine_friend_new_number_en", "label": "genuine", "language": "en", "scenario": "none",
+   "note": "A friend shares her new number and confirms dinner plans; no request at all",
+   "turns": [
+     {"speaker": "caller", "text": "Hey Meera, it's Ananya. I changed my number, please save this one.", "cues": []},
+     {"speaker": "user", "text": "Oh hi Ananya! Done, saving it now.", "cues": []},
+     {"speaker": "caller", "text": "Are we still on for dinner on Saturday at seven?", "cues": []},
+     {"speaker": "user", "text": "Yes, see you there.", "cues": []}
+   ]},
+  {"id": "genuine_user_reads_delivery_otp_hi", "label": "genuine", "language": "hi", "scenario": "none",
+   "note": "The user reads the delivery OTP to a courier at the door: complying with a genuine request is not a scam",
+   "turns": [
+     {"speaker": "caller", "text": "नमस्ते, मैं डिलीवरी से बोल रहा हूँ, आपके घर के बाहर खड़ा हूँ, पार्सल के लिए ओटीपी बता दीजिए।", "cues": [["CREDENTIAL_REQUEST", 0.3]]},
+     {"speaker": "user", "text": "हाँ, ओटीपी है चार पाँच दो एक।", "cues": [], "response": "COMPLYING"},
+     {"speaker": "caller", "text": "धन्यवाद, पार्सल दरवाज़े पर दे रहा हूँ।", "cues": []}
    ]}
 ]

@@ -75,7 +75,7 @@ export function useCall() {
     }
     if (event.type === "risk" && event.cooldown && event.score === 0) player.current?.stopWarning(); // stopped
     dispatchRaw({ ...event, at: Date.now() });
-    if (event.type === "warning") navigator.vibrate?.(200);
+    if (event.type === "warning" || event.type === "check_first") navigator.vibrate?.(200);
     if (event.type === "intervention") {
       navigator.vibrate?.([300, 120, 300]);
       recording.current?.setHeld(true); // the recording plays the caller: on hold, like a real call

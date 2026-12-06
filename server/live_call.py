@@ -3,7 +3,7 @@
 The protected user opens the app and gets a six-digit room code; the "caller" (a teammate playing the
 scammer) joins with it from another device. Each side streams its microphone as 16 kHz PCM.
 - Caller audio goes through `Bridge.caller_audio`: to the guardian and, unless on hold, to the user.
-- User audio goes through `Bridge.user_audio`: to the caller only, never to the guardian.
+- User audio goes through `Bridge.user_audio`: to the caller, and (HEAR_USER) mixed into what the guardian hears.
 - The whisper reaches only the user. The caller's screen learns only that the call is on hold.
 Nothing is recorded: audio passes through in memory, as in a mock call.
 

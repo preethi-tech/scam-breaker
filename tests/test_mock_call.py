@@ -1,11 +1,12 @@
 """Mock call streamer: audio fixtures, notice, routing, text fallback. Synthetic PCM, scripted backend, no cloud."""
 from pathlib import Path
 
+import pytest
 from conftest import scenario
 
+from server import metrics
 from server.bridge import CALLER_AUDIO, NOTICE, USER_AUDIO, WHISPER
 from server.mock_call_streamer import (
-    CHUNK_BYTES,
     FRAME_TAGS,
     TRAILING_SILENCE,
     ActiveCall,
@@ -81,24 +82,33 @@ async def test_notice_plays_to_both_legs(tmp_path):
     assert events(items, "notice")[0]["audio"] is True
 
 
-async def test_caller_audio_reaches_guardian_and_user_only(tmp_path):
+@pytest.fixture
+def turns_apart(monkeypatch):
+    """A clock on which every chunk arrives a second after the last, as turns do when the call plays in real time:
+    one side is always quiet while the other talks, so the guardian gets each side's audio unmixed."""
+    ticks = iter(range(10**6))
+    monkeypatch.setattr(metrics, "now", lambda: float(next(ticks)))
+
+
+async def test_the_guardian_hears_both_sides_and_the_user_hears_the_caller(tmp_path, turns_apart):
     scn = scenario("genuine_courier_otp")  # no escalation, so no hold
     write_fixtures(tmp_path, scn)
     call, items, heard = await run(scn, tmp_path)
+    expected = b"".join(
+        (CALLER_PCM if t["speaker"] == "caller" else USER_PCM) + TRAILING_SILENCE for t in scn["turns"]
+    )
+    assert b"".join(heard) == expected, "the whole call, both sides, in turn order"
     caller_turns = sum(t["speaker"] == "caller" for t in scn["turns"])
-    assert b"".join(heard) == (CALLER_PCM + TRAILING_SILENCE) * caller_turns
-    assert all(len(chunk) <= CHUNK_BYTES for chunk in heard)
-    assert b"".join(frames(items, CALLER_AUDIO)) == b"".join(heard)
+    assert b"".join(frames(items, CALLER_AUDIO)) == (CALLER_PCM + TRAILING_SILENCE) * caller_turns
     assert CALLER_AUDIO not in call.caller_leg.received
 
 
-async def test_user_audio_reaches_caller_never_the_guardian(tmp_path):
+async def test_user_audio_reaches_the_caller(tmp_path, turns_apart):
     scn = scenario("genuine_courier_otp")
     write_fixtures(tmp_path, scn)
-    call, _, heard = await run(scn, tmp_path)
+    call, _, _ = await run(scn, tmp_path)
     user_turns = sum(t["speaker"] == "user" for t in scn["turns"])
-    assert call.caller_leg.received[USER_AUDIO] == len(USER_PCM) * user_turns
-    assert USER_PCM[:8] not in b"".join(heard)
+    assert call.caller_leg.received[USER_AUDIO] == (len(USER_PCM) + len(TRAILING_SILENCE)) * user_turns
 
 
 async def test_hold_stops_caller_audio_to_user_and_whisper_never_reaches_caller(tmp_path):
