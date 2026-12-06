@@ -119,17 +119,23 @@ class SessionTools:
         self.report: str | None = None
 
     async def assess(self, assessment: Assessment) -> str:
-        """Take the guardian's latest judgement of the call, keep the minimal cue log, and act on the decision."""
+        """Take the guardian's latest judgement of the call, act on the decision, then keep the minimal cue log.
+
+        The cue log is saved after the warning has been sent, so a database write never delays it. The 1930 report
+        reads the cue log, so it is drafted after the save.
+        """
+        arrived = metrics.now()
         decision, new = self.engine.assess(assessment)
         if new:
             metrics.mark(self.session_id, "cue_received")
         metrics.mark(self.session_id, "decision")
+        if decision == SPEAK and not self.intervened:
+            self._mark_speak_path(arrived)
         log.info(
             "assessment session=%s verdict=%s scenario=%s stage=%s decision=%s",
             self.session_id, assessment.verdict, assessment.scenario, assessment.stage, decision,
         )
         for cue_type in new:
-            await self.repo.add_cue_log(self.session_id, cue_type)
             await self.ui({"type": "cue", "cue_type": cue_type, "confidence": assessment.confidence})
         if assessment.confidence < self.engine.min_confidence:
             return decision
@@ -144,13 +150,31 @@ class SessionTools:
             "confidence": assessment.confidence,
         })
         await self._push_risk()
+        spoke = False
         if decision == WARN and not self.warned:
             await self.raise_warning()
-        elif decision == SPEAK and not self.intervened and await self.speak_intervention(self.language):
+        elif decision == SPEAK and not self.intervened:
+            spoke = await self.speak_intervention(self.language)
+        await self._save_cue_log(new, timed=spoke)
+        if spoke:
             await self.alert_family()
             await self.alert_bank()
             self.report = await self.draft_report()
         return decision
+
+    def _mark_speak_path(self, arrived: float) -> None:
+        """Timestamps of the hops behind the decision to speak: sentence end, assessment in, decision."""
+        if self.bridge.sentence_end is not None:
+            metrics.mark_at(self.session_id, "speak_sentence_end", self.bridge.sentence_end)
+        metrics.mark_at(self.session_id, "speak_assessment_in", arrived)
+        metrics.mark(self.session_id, "speak_decision")
+
+    async def _save_cue_log(self, cue_types: list[str], timed: bool) -> None:
+        started = metrics.now()
+        for cue_type in cue_types:
+            await self.repo.add_cue_log(self.session_id, cue_type)
+        if timed:
+            metrics.note(self.session_id, "cue_log_save_ms", round((metrics.now() - started) * 1000))
 
     async def raise_warning(self) -> None:
         """Silent on-screen banner. No audio."""

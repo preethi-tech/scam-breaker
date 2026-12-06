@@ -80,9 +80,17 @@ const OUTCOMES: Record<string, string> = {
 const TIMING: [keyof Latency, string][] = [
   ["first_cue_ms", "Caller starts speaking → first sign"],
   ["speak_ms", "Caller starts speaking → decision to warn"],
-  ["whisper_ms", "Decision → warning reaches you"],
+  ["sentence_to_assessment_ms", "Sentence ends → Gemini's judgement"],
+  ["assessment_to_decision_ms", "→ rules decide"],
+  ["decision_to_send_ms", "→ warning leaves the server"],
+  ["network_ms", "→ reaches this phone"],
+  ["device_ms", "→ phone plays it"],
+  ["sentence_to_heard_ms", "Sentence ends → you hear the warning"],
   ["voice_ms", "Decision → Gemini's own voice"],
+  ["cue_log_save_ms", "Saving the log (after the warning)"],
 ];
+
+const duration = (ms: number): string => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 
 export function CallSummary({ state, onFamily, onReport, onAgain }:
   { state: CallState; onFamily: () => void; onReport: () => void; onAgain: () => void }) {
@@ -97,7 +105,7 @@ export function CallSummary({ state, onFamily, onReport, onAgain }:
           {timing.map(([key, label]) => (
             <div key={key} className="contents">
               <dt>{label}</dt>
-              <dd className="text-right font-mono text-white">{((state.latency?.[key] ?? 0) / 1000).toFixed(1)} s</dd>
+              <dd className="text-right font-mono text-white">{duration(state.latency?.[key] ?? 0)}</dd>
             </div>
           ))}
         </dl>

@@ -3,10 +3,18 @@ export type RiskLevel = "low" | "medium" | "high";
 
 /** Milliseconds, from the first moment the caller's voice was heard. Only stages that happened are present. */
 export interface Latency {
-  first_cue_ms?: number; // voice starts -> first scam cue reported
+  first_cue_ms?: number; // voice starts -> first scam sign kept as evidence
   speak_ms?: number; // voice starts -> the rules decide to speak
-  whisper_ms?: number; // decision -> first whispered sound reaches the user
+  whisper_ms?: number; // decision -> first warning audio handed to the user's leg
   voice_ms?: number; // decision -> Gemini's own voice, after the recorded warning
+  // Hops from the end of the decisive sentence to the user hearing the warning (server/metrics.py).
+  sentence_to_assessment_ms?: number; // Gemini: end-of-speech detection plus its judgement
+  assessment_to_decision_ms?: number; // the rules engine
+  decision_to_send_ms?: number; // the server, until the warning leaves on the socket
+  network_ms?: number; // server to this device, half the round trip
+  device_ms?: number; // this device: playback queue plus audio output delay
+  sentence_to_heard_ms?: number; // the sum
+  cue_log_save_ms?: number; // saving the cue log, after the warning: not on the path
 }
 
 // audio/text: a scripted recording; mic: a live two-device call; solo_mic: one phone's mic; file: an upload.

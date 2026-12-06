@@ -32,7 +32,8 @@ from fastapi import Depends, FastAPI, Header, HTTPException, WebSocket, WebSocke
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
-from server import logging_filter, mock_bank_api
+from server import logging_filter, metrics, mock_bank_api
+from server.bridge import WHISPER
 from server.config import settings
 from server.guardian_agent import INTERVENTION_LANGUAGE, warm_up
 from server.live_call import (
@@ -43,7 +44,15 @@ from server.live_call import (
     start_solo_call,
     watch_live_call,
 )
-from server.mock_call_streamer import FIXTURES_DIR, ActiveCall, UiChannel, finish_call, run_scenario, start_call
+from server.mock_call_streamer import (
+    FIXTURES_DIR,
+    FRAME_TAGS,
+    ActiveCall,
+    UiChannel,
+    finish_call,
+    run_scenario,
+    start_call,
+)
 from server.repository import Repository, create_repository
 from server.scenarios import SCENARIOS, scenario_summary
 
@@ -70,6 +79,21 @@ def client_message(message: dict[str, Any]) -> tuple[bytes | None, str | None]:
     except (ValueError, AttributeError):
         return None, None
     return None, kind if isinstance(kind, str) else None
+
+
+WHISPER_TAG = bytes([FRAME_TAGS[WHISPER]])
+MAX_DEVICE_DELAY_MS = 10_000
+
+
+def device_delay_ms(message: dict[str, Any]) -> int | None:
+    """The device's own delay from receiving the warning to playing it, from a warning_received message."""
+    try:
+        value = json.loads(message.get("text") or "{}").get("device_ms")
+    except (ValueError, AttributeError):
+        return None
+    if isinstance(value, int | float) and not isinstance(value, bool) and 0 <= value <= MAX_DEVICE_DELAY_MS:
+        return round(value)
+    return None
 
 
 async def verify_firebase_token(token: str) -> str:
@@ -270,9 +294,13 @@ def create_app(
             await ws.send_json({"type": "room", "code": code})
 
         async def pump() -> None:
+            warning_sent = False
             while (item := await channel.queue.get()) is not None:
                 if isinstance(item, bytes):
                     await ws.send_bytes(item)
+                    if not warning_sent and item[:1] == WHISPER_TAG:
+                        warning_sent = True
+                        metrics.mark(session_id, "warning_sent")  # the first warning audio has left the server
                 else:
                     await ws.send_json(item)
             await ws.close()
@@ -282,6 +310,11 @@ def create_app(
                 pcm, kind = client_message(message)
                 call = calls.get(session_id)
                 if call is None or call.finished or call.tools.user_id != uid:
+                    continue
+                if kind == "warning_received":  # the device got the first warning audio: timing only
+                    metrics.mark(session_id, "warning_ack")
+                    if (delay := device_delay_ms(message)) is not None:
+                        metrics.note(session_id, "device_ms", delay)
                     continue
                 if pcm is not None and solo_call is not None:
                     await call.bridge.caller_audio(pcm)  # one-device test: this audio plays the caller

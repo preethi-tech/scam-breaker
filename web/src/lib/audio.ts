@@ -30,16 +30,18 @@ export class FramePlayer {
     await this.ctx.resume();
   }
 
-  play(frame: ArrayBuffer): void {
+  /** Schedules the frame. For warning audio, returns the seconds until it is heard: the wait in the playback
+   * queue plus the audio output's own delay. Otherwise null. */
+  play(frame: ArrayBuffer): number | null {
     const view = new DataView(frame);
     const tag = view.getUint8(0);
     const rate = RATES[tag];
-    if (!rate) return;
+    if (!rate) return null;
     const samples = (frame.byteLength - 1) >> 1;
-    if (samples === 0) return;
+    if (samples === 0) return null;
     if (LIVE_VOICE.has(tag) && this.nextTime - this.ctx.currentTime > MAX_BEHIND_SECONDS) {
       this.dropped++;
-      return;
+      return null;
     }
     const buffer = this.ctx.createBuffer(1, samples, rate);
     const channel = buffer.getChannelData(0);
@@ -48,11 +50,13 @@ export class FramePlayer {
     source.buffer = buffer;
     source.connect(this.ctx.destination);
     this.nextTime = Math.max(this.nextTime, this.ctx.currentTime + 0.05);
+    const heardIn = this.nextTime - this.ctx.currentTime + this.ctx.baseLatency + (this.ctx.outputLatency || 0);
     source.start(this.nextTime);
     this.nextTime += buffer.duration;
     if (tag === FRAME_WHISPER || tag === FRAME_NOTICE) this.speakingUntil = this.nextTime;
     if (tag === FRAME_WHISPER) this.bytes.whisper += frame.byteLength - 1;
     else this.bytes.caller += frame.byteLength - 1;
+    return tag === FRAME_WHISPER ? heardIn : null;
   }
 
   close(): void {

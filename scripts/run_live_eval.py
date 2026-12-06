@@ -4,6 +4,7 @@ Usage:
   python scripts/run_live_eval.py                         # every scenario, Gemini Live (needs cloud)
   python scripts/run_live_eval.py --backend scripted      # offline sanity check of the scoring
   python scripts/run_live_eval.py --scenario scam_digital_arrest_cbi --out eval.json
+  python scripts/run_live_eval.py --runs 3                # every call three times: spread across runs
 
 Reports, per scenario and in total:
   detection rate        scam calls that got a warning or the spoken intervention
@@ -16,6 +17,9 @@ Reports, per scenario and in total:
   genuine noise         tactics kept as evidence on genuine calls (only kept when the verdict is not NORMAL)
   cue lag               end of the labelled sentence to the first assessment that gives that tactic as evidence
   speak lag             end of the sentence after which the labels call for speech, to the intervention
+  hops (p50 / p95)      for the assessment that made the rules speak: sentence end -> Gemini's assessment ->
+                        decision -> warning handed to the user's leg; and the cue-log save, which is done after
+                        the warning. Network and device hops need a real phone: see the call summary in the app.
   round trips           assess_call tool calls, and model audio the gate dropped (speech nobody asked for:
                         wasted output and a sign of extra turns)
   cost                  model tokens, caller audio minutes, and a price if EVAL_USD_PER_AUDIO_MINUTE is set
@@ -42,6 +46,7 @@ from server import logging_filter, metrics  # noqa: E402
 from server.bridge import is_voiced  # noqa: E402
 from server.config import settings  # noqa: E402
 from server.guardian_agent import scripted_assessment  # noqa: E402
+from server.metrics import HOPS  # noqa: E402
 from server.mock_call_streamer import (  # noqa: E402
     FIXTURES_DIR,
     ActiveCall,
@@ -81,6 +86,8 @@ class CallResult:
     speak_ms: int | None  # caller's first voice to the decision to speak
     cue_lag_ms: list[int] = field(default_factory=list)
     speak_lag_ms: int | None = None
+    hops_ms: dict[str, int] = field(default_factory=dict)  # server-side hops behind the decision to speak
+    run: int = 1
     prompt_tokens: int = 0
     response_tokens: int = 0
     thinking_tokens: int = 0
@@ -102,11 +109,11 @@ class CallTap:
 
         async def caller_audio(pcm: bytes) -> None:
             if is_voiced(pcm):
-                self.speech_end[self.turn] = time.monotonic()
+                self.speech_end[self.turn] = time.perf_counter()
             await hear(pcm)
 
         async def on_assess(assessment: Assessment) -> str:
-            self.assessments.append((assessment, time.monotonic()))
+            self.assessments.append((assessment, time.perf_counter()))
             return await report(assessment)
 
         call.bridge.caller_audio = caller_audio  # type: ignore[method-assign]
@@ -116,7 +123,7 @@ class CallTap:
         if event["type"] == "script_line":
             self.turn = event["n"] - 1
         elif event["type"] == "intervention" and self.intervened_at is None:
-            self.intervened_at = time.monotonic()
+            self.intervened_at = time.perf_counter()
 
 
 def labelled_cues(scenario: dict[str, Any]) -> list[tuple[int, str]]:
@@ -203,6 +210,7 @@ async def run_one(scenario: dict[str, Any], backend: str, pace: float, fixtures_
         tool_calls=len(tap.assessments),
         dropped_model_audio=call.bridge.gate.dropped_chunks,
         audio_seconds=round(caller_audio_seconds(scenario, fixtures_dir), 1),
+        hops_ms={k: v for k, v in timing.items() if k in SERVER_HOPS},
         first_cue_ms=timing.get("first_cue_ms"),
         speak_ms=timing.get("speak_ms"),
         cue_lag_ms=cue_lag,
@@ -211,6 +219,17 @@ async def run_one(scenario: dict[str, Any], backend: str, pace: float, fixtures_
         response_tokens=sum(u[1] for u in usage),
         thinking_tokens=sum(u[2] for u in usage),
     )
+
+
+SERVER_HOPS = tuple(h for h in HOPS if h not in ("network_ms", "device_ms")) + ("cue_log_save_ms",)
+
+
+def percentile(values: list[int], q: float) -> int | None:
+    """Nearest-rank percentile."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[max(0, min(len(ordered) - 1, round(q * len(ordered) + 0.5) - 1))]
 
 
 def median(values: list[int]) -> int | None:
@@ -254,6 +273,18 @@ def summarise(results: list[CallResult]) -> dict[str, Any]:
         "median_speak_lag_ms": median([r.speak_lag_ms for r in scams if r.speak_lag_ms is not None]),
         "median_first_cue_ms": median([r.first_cue_ms for r in scams if r.first_cue_ms is not None]),
         "median_time_to_intervention_ms": median([r.speak_ms for r in scams if r.speak_ms is not None]),
+        **{
+            f"{hop[:-3]}_p50_p95_ms": (percentile(vals, 0.5), percentile(vals, 0.95))
+            for hop in SERVER_HOPS
+            if (vals := [r.hops_ms[hop] for r in scams if hop in r.hops_ms])
+        },
+        "intervention_rate_by_run": {
+            run: rate(sum(r.intervened for r in scams if r.run == run), sum(r.run == run for r in scams))
+            for run in sorted({r.run for r in results})
+        },
+        "spoken_false_alarms_by_run": {
+            run: sum(r.intervened for r in genuine if r.run == run) for run in sorted({r.run for r in results})
+        },
         "tool_calls": sum(r.tool_calls for r in results),
         "dropped_model_audio_chunks": sum(r.dropped_model_audio for r in results),
         "prompt_tokens": sum(r.prompt_tokens for r in results),
@@ -270,7 +301,9 @@ def print_report(results: list[CallResult], summary: dict[str, Any]) -> None:
     head = [("scenario", 32), ("warn", 6), ("speak", 6), ("score", 6), ("verdict", 12), ("scam type", 22),
             ("calls", 6), ("drop", 6)]
     print("".join(f"{name:<{width}}" for name, width in head) + f"{'cue lag':>9}{'speak lag':>10}  missed / extra")
+    multi = len({r.run for r in results}) > 1
     for r in results:
+        name = f"{r.scenario_id}#{r.run}" if multi else r.scenario_id
         cues = ", ".join([f"-{c}" for c in r.missed] + [f"+{c}" for c in r.extra])
         kind = r.assessed_scenario or "-"
         if r.label == "scam" and r.assessed_scenario != r.scenario_label:
@@ -278,13 +311,13 @@ def print_report(results: list[CallResult], summary: dict[str, Any]) -> None:
         if r.failed:
             cues = f"STREAM FAILED ({r.failed}) {cues}"
         print(
-            f"{r.scenario_id:<32}{'yes' if r.warned else '-':<6}{'yes' if r.intervened else '-':<6}{r.max_score:<6}"
+            f"{name:<32}{'yes' if r.warned else '-':<6}{'yes' if r.intervened else '-':<6}{r.max_score:<6}"
             f"{r.final_verdict or '-':<12}{kind:<22}{r.tool_calls:<6}{r.dropped_model_audio:<6}"
             f"{_ms(median(r.cue_lag_ms)):>9}{_ms(r.speak_lag_ms):>10}  {cues}"
         )
     print()
     for key, value in summary.items():
-        print(f"{key:<32}{value}")
+        print(f"{key:<40}{value}")
 
 
 def _ms(value: int | None) -> str:
@@ -296,6 +329,7 @@ async def main() -> None:
     parser.add_argument("--backend", choices=["gemini", "scripted"], default="gemini")
     parser.add_argument("--scenario", action="append", help="scenario id (repeat for several); default all")
     parser.add_argument("--pace", type=float, default=0.5, help="seconds before each turn (default 0.5)")
+    parser.add_argument("--runs", type=int, default=1, help="run every call this many times (default 1)")
     parser.add_argument("--out", type=Path, help="also write the numbers to this JSON file")
     args = parser.parse_args()
 
@@ -305,9 +339,12 @@ async def main() -> None:
         parser.error("no scenario matches --scenario")
 
     results = []
-    for scenario in chosen:
-        print(f"running {scenario['id']} ...", flush=True)
-        results.append(await run_one(scenario, args.backend, args.pace, FIXTURES_DIR))
+    for run in range(1, args.runs + 1):
+        for scenario in chosen:
+            print(f"run {run}: {scenario['id']} ...", flush=True)
+            result = await run_one(scenario, args.backend, args.pace, FIXTURES_DIR)
+            result.run = run
+            results.append(result)
 
     summary = summarise(results)
     print_report(results, summary)

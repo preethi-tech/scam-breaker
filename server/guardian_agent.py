@@ -25,7 +25,7 @@ from google.adk.sessions import InMemorySessionService
 from google.adk.tools import FunctionTool
 from google.genai import types
 
-from server.bridge import Bridge
+from server.bridge import END_OF_SENTENCE_MS, Bridge
 from server.config import settings
 from server.risk_engine import COERCION, CUE_TYPES, HARM_REQUESTS, SCENARIOS, STAGES, VERDICTS, Assessment
 
@@ -113,7 +113,6 @@ fifteen words in that language, to the user only: reassure them and say they can
 Then stop speaking and wait.
 """
 
-END_OF_SENTENCE_MS = 250
 WHISPER_RATE = 24_000
 CHUNK_BYTES = 4_800  # 100 ms of 24 kHz 16-bit mono
 

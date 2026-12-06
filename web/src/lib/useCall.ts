@@ -45,6 +45,7 @@ export function useCall() {
   const recording = useRef<RecordingStreamer | null>(null);
   const timers = useRef<number[]>([]);
   const mutedRef = useRef(false);
+  const warningTimed = useRef(false); // the first warning audio's arrival has been reported for this call
 
   const teardown = useCallback(() => {
     ui.current?.close();
@@ -79,11 +80,20 @@ export function useCall() {
       const sessionId = crypto.randomUUID().replaceAll("-", "");
       dispatchRaw({ type: "connecting", mode, sessionId, scenarioId, backend });
       player.current = new FramePlayer(); // created inside the click so the browser allows audio
+      warningTimed.current = false;
       const socket = new WebSocket(wsUrl(`/ws/ui/${sessionId}`, params));
       socket.binaryType = "arraybuffer";
       socket.onmessage = (message) => {
-        if (typeof message.data === "string") onEvent(JSON.parse(message.data) as UiEvent);
-        else player.current?.play(message.data as ArrayBuffer);
+        if (typeof message.data === "string") {
+          onEvent(JSON.parse(message.data) as UiEvent);
+          return;
+        }
+        const heardIn = player.current?.play(message.data as ArrayBuffer) ?? null;
+        if (heardIn !== null && !warningTimed.current) {
+          // Timing only: the server halves the round trip for the network hop; device_ms is this phone's own delay.
+          warningTimed.current = true;
+          socket.send(JSON.stringify({ type: "warning_received", device_ms: Math.round(heardIn * 1000) }));
+        }
       };
       socket.onerror = () => dispatchRaw({ type: "error", message: "cannot reach the backend; is it running?" });
       socket.onclose = (event) => {

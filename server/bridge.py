@@ -13,6 +13,8 @@ from typing import Protocol
 from server import metrics
 
 VOICE_LEVEL = 400  # mean absolute sample (of 32768) above which a chunk counts as speech, for timing only
+# Silence that ends a caller's sentence. Gemini's end-of-speech detection is configured with the same value.
+END_OF_SENTENCE_MS = 250
 
 
 def is_voiced(pcm: bytes) -> bool:
@@ -60,6 +62,8 @@ class Bridge:
         self._whisper_started = False
         self._audio_seen = False
         self._voice_heard = False
+        self._last_voiced_at: float | None = None
+        self.sentence_end: float | None = None  # arrival of the last voiced chunk of the latest finished sentence
 
     async def play_notice(self, pcm: bytes, to_caller: bool = True) -> None:
         if to_caller:
@@ -70,13 +74,23 @@ class Bridge:
         if not self._audio_seen:
             self._audio_seen = True
             metrics.mark(self.session_id, "audio_in")
-        if not self._voice_heard and is_voiced(pcm):
+        voiced = is_voiced(pcm)
+        if not self._voice_heard and voiced:
             self._voice_heard = True
             metrics.mark(self.session_id, "first_voice")
+        self._track_sentence(voiced)
         if self.guardian is not None:
             await self.guardian.send_caller_audio(pcm)
         if not self.on_hold:
             await self._user.write(CALLER_AUDIO, pcm)
+
+    def _track_sentence(self, voiced: bool) -> None:
+        """A sentence has ended once END_OF_SENTENCE_MS of unvoiced audio follows voiced audio. For timing only."""
+        now = metrics.now()
+        if voiced:
+            self._last_voiced_at = now
+        elif self._last_voiced_at is not None and now - self._last_voiced_at >= END_OF_SENTENCE_MS / 1000:
+            self.sentence_end = self._last_voiced_at
 
     async def user_audio(self, pcm: bytes) -> None:
         if not self.on_hold:
