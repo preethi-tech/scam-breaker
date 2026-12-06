@@ -2,8 +2,8 @@
 
 Audio mode: if tests/fixtures/<scenario_id>/<NN>_<speaker>.pcm exists (16 kHz, 16-bit, mono, made by
 scripts/synthesize_scenarios.py), the caller's audio is streamed through the bridge, so it reaches the guardian
-and the user, and the user's audio reaches the caller (and the guardian, with HEAR_USER). Text mode: if a fixture is missing, the caller's
-line is sent to the guardian as text, so the demo still runs without fixtures.
+and the user, and the user's audio reaches the caller (and the guardian, with HEAR_USER). Text mode: if a fixture
+is missing, the caller's line is sent to the guardian as text, so the demo still runs without fixtures.
 
 The UI channel carries JSON events and binary audio frames: one tag byte, then 16-bit little-endian PCM.
 """

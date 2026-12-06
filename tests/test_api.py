@@ -96,7 +96,13 @@ def test_summary_report_and_delete_everything(client):
     assert summary["cue_count"] == 5 and summary["alert_count"] == 1 and summary["session_count"] == 1
     report = client.get(f"/api/report/{session_id}").json()["report"]
     assert "1930" in report and "threatened the user" in report
-    assert client.delete("/api/me/data").json() == {"sessions": 1, "cue_logs": 5, "alerts": 1}
+    client.put("/api/me/profile", json={"name": "A. Kumar", "phone": "+91-98000-00000", "city": "Chennai"})
+    client.post("/api/trusted-contacts", json={"name": "Priya", "phone": "+91-90000-00000", "relation": "daughter"})
+    assert client.delete("/api/me/data").json() == {
+        "sessions": 1, "cue_logs": 5, "alerts": 1, "contacts": 1, "profile": 1,
+    }
+    assert client.get("/api/me/profile").json() == {"name": "", "phone": "", "city": ""}
+    assert client.get("/api/trusted-contacts").json() == []
     after = client.get("/api/me/summary").json()
     assert (after["cue_count"], after["alert_count"], after["session_count"]) == (0, 0, 0)
 
@@ -177,7 +183,9 @@ def test_users_cannot_see_or_delete_each_others_data(secure):
     assert secure.get(f"/api/report/{session_id}", headers=bob).status_code == 404
     assert secure.get(f"/api/report/{session_id}", headers=alice).status_code == 200
     assert secure.get("/api/me/summary", headers=bob).json()["cue_count"] == 0
-    assert secure.delete("/api/me/data", headers=bob).json() == {"sessions": 0, "cue_logs": 0, "alerts": 0}
+    assert secure.delete("/api/me/data", headers=bob).json() == {
+        "sessions": 0, "cue_logs": 0, "alerts": 0, "contacts": 0, "profile": 0,
+    }
     assert secure.get("/api/me/summary", headers=alice).json()["cue_count"] == 5
 
 

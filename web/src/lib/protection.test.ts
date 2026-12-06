@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadSettings, RECENT_MS, sameNumber, saveSettings, screen, type SavedContact } from "./protection";
+import { clearSettings, loadSettings, RECENT_MS, sameNumber, saveSettings, screen, type SavedContact } from "./protection";
 
 const NOW = 1_800_000_000_000;
 const rohan: SavedContact = { id: "1", name: "Rohan", number: "+91 98765 43210", savedAt: NOW - 30 * 24 * 3600 * 1000 };
@@ -35,7 +35,11 @@ describe("which calls are protected", () => {
 describe("settings stay on this phone", () => {
   const memory = () => {
     const items = new Map<string, string>();
-    return { getItem: (k: string) => items.get(k) ?? null, setItem: (k: string, v: string) => void items.set(k, v) };
+    return {
+      getItem: (k: string) => items.get(k) ?? null,
+      setItem: (k: string, v: string) => void items.set(k, v),
+      removeItem: (k: string) => void items.delete(k),
+    };
   };
 
   it("defaults to protecting unknown numbers, also when storage is unreadable", () => {
@@ -48,5 +52,12 @@ describe("settings stay on this phone", () => {
     const store = memory();
     saveSettings({ mode: "all", contacts: [rohan] }, store);
     expect(loadSettings(store)).toEqual({ mode: "all", contacts: [rohan] });
+  });
+
+  it("is forgotten by Delete Everything", () => {
+    const store = memory();
+    saveSettings({ mode: "all", contacts: [rohan] }, store);
+    clearSettings(store);
+    expect(loadSettings(store)).toEqual({ mode: "unknown", contacts: [] });
   });
 });

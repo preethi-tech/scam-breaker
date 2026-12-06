@@ -218,9 +218,11 @@ async def test_delete_everything_removes_all_user_data():
     repo = InMemoryRepository()
     await play(scenario("scam_digital_arrest_cbi"), repo=repo, session_id="a", user_id="u1")
     await play(scenario("genuine_bank_fraud_desk"), repo=repo, session_id="b", user_id="u2")
-    assert await repo.delete_user_data("u1") == {"sessions": 1, "cue_logs": 5, "alerts": 1}
+    assert await repo.delete_user_data("u1") == {
+        "sessions": 1, "cue_logs": 5, "alerts": 1, "contacts": 0, "profile": 0,
+    }
     assert await repo.counts("u1") == {"sessions": 0, "cue_logs": 0, "alerts": 0}
-    assert await repo.delete_user_data("u1") == {"sessions": 0, "cue_logs": 0, "alerts": 0}
+    assert await repo.delete_user_data("u1") == {"sessions": 0, "cue_logs": 0, "alerts": 0, "contacts": 0, "profile": 0}
     assert await repo.counts("u2") == {"sessions": 1, "cue_logs": 0, "alerts": 0}  # genuine: low-confidence cues only
 
 

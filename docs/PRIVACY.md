@@ -57,11 +57,11 @@ never audio and never words, and those labels delete themselves after 7 days.
 
 ## What you control
 - **Stop / Not a scam:** ends the warning at once, also on your phone, and pauses warnings for 3 minutes.
-- **Delete Everything:** removes all your sessions, warning signs and alerts immediately, without waiting for TTL.
-  The Privacy screen shows how many of each there are first.
-- **Your profile and trusted contacts:** you edit them yourself.
-  - *Gap:* Delete Everything does not remove them today, and there is no one-tap way to delete them.
-  - We will add this before any real user.
+- **Delete Everything:** removes all your sessions, warning signs, alerts, trusted contacts and profile
+  immediately, without waiting for TTL, and the saved-contact list and settings kept on your phone. The Privacy
+  screen shows how many calls, signs and alerts there are first. You are signed in anonymously, so nothing else
+  about you exists to delete.
+- **Your profile and trusted contacts:** you edit them yourself, and Delete Everything removes them.
 - **Protection status:** if the AI guardian's connection drops, the app says "Protection paused" while it
   reconnects, and "Protection is off for this call" if it cannot. It never looks protected when it is not.
 

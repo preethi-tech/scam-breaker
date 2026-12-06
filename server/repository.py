@@ -136,8 +136,12 @@ class InMemoryRepository:
         }
 
     async def delete_user_data(self, user_id: str) -> dict[str, int]:
-        """Delete Everything: immediate, does not rely on TTL. Profile and contacts are kept."""
+        """Delete Everything: immediate, does not rely on TTL. Calls, signs, alerts, trusted contacts and profile."""
         session_ids = self._user_session_ids(user_id)
+        contact_ids = [k for k, v in self.trusted_contacts.items() if v["user_id"] == user_id]
+        had_profile = self.users.pop(user_id, None) is not None
+        for k in contact_ids:
+            del self.trusted_contacts[k]
         cue_ids = [k for k, v in self.cue_logs.items() if v["session_id"] in session_ids]
         alert_ids = [k for k, v in self.alerts.items() if v["user_id"] == user_id]
         for k in cue_ids:
@@ -146,7 +150,10 @@ class InMemoryRepository:
             del self.alerts[k]
         for k in session_ids:
             del self.sessions[k]
-        return {"sessions": len(session_ids), "cue_logs": len(cue_ids), "alerts": len(alert_ids)}
+        return {
+            "sessions": len(session_ids), "cue_logs": len(cue_ids), "alerts": len(alert_ids),
+            "contacts": len(contact_ids), "profile": int(had_profile),
+        }
 
 
 class FirestoreRepository:
@@ -264,15 +271,21 @@ class FirestoreRepository:
         return {k: len(v) for k, v in (await self._user_refs(user_id)).items()}
 
     async def delete_user_data(self, user_id: str) -> dict[str, int]:
-        """Delete Everything: immediate batched deletes, does not rely on TTL. Profile and contacts are kept."""
+        """Delete Everything: immediate batched deletes, does not rely on TTL. Calls, signs, alerts, trusted
+        contacts and profile."""
         refs = await self._user_refs(user_id)
-        everything = refs["cue_logs"] + refs["alerts"] + refs["sessions"]
+        contacts = [d.reference async for d in self._where("trusted_contacts", "user_id", "==", user_id).stream()]
+        profile = self.db.collection("users").document(user_id)
+        had_profile = (await profile.get()).exists
+        everything = refs["cue_logs"] + refs["alerts"] + refs["sessions"] + contacts
+        if had_profile:
+            everything.append(profile)
         for i in range(0, len(everything), self.BATCH_LIMIT):
             batch = self.db.batch()
             for ref in everything[i : i + self.BATCH_LIMIT]:
                 batch.delete(ref)
             await batch.commit()
-        return {k: len(v) for k, v in refs.items()}
+        return {**{k: len(v) for k, v in refs.items()}, "contacts": len(contacts), "profile": int(had_profile)}
 
 
 def create_repository(kind: str = settings.repository) -> Repository:

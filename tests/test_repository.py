@@ -93,12 +93,21 @@ async def test_delete_everything_is_immediate_and_per_user(repo):
     await repo.start_session("b0", "u2")
     await repo.add_cue_log("b0", "AUTHORITY_CLAIM")
     await repo.put_profile("u1", {"name": "A. Kumar"})
+    await repo.add_trusted_contact("u1", {"name": "Priya", "phone": "+91-90000-00000", "relation": "daughter"})
+    await repo.put_profile("u2", {"name": "B. Rao"})
+    await repo.add_trusted_contact("u2", {"name": "Sam", "phone": "+91-91111-11111", "relation": "son"})
 
     assert await repo.counts("u1") == {"sessions": 35, "cue_logs": 35, "alerts": 1}
-    assert await repo.delete_user_data("u1") == {"sessions": 35, "cue_logs": 35, "alerts": 1}
+    assert await repo.delete_user_data("u1") == {
+        "sessions": 35, "cue_logs": 35, "alerts": 1, "contacts": 1, "profile": 1,
+    }
     assert await repo.counts("u1") == {"sessions": 0, "cue_logs": 0, "alerts": 0}
     assert await repo.counts("u2") == {"sessions": 1, "cue_logs": 1, "alerts": 0}
-    assert await repo.get_profile("u1") == {"name": "A. Kumar"}, "profile and contacts are kept"
+    assert await repo.get_profile("u1") == {} and await repo.list_trusted_contacts("u1") == []
+    assert await repo.get_profile("u2") == {"name": "B. Rao"}, "another user's profile is untouched"
+    assert [c["name"] for c in await repo.list_trusted_contacts("u2")] == ["Sam"]
+    empty = {"sessions": 0, "cue_logs": 0, "alerts": 0, "contacts": 0, "profile": 0}
+    assert await repo.delete_user_data("u1") == empty
 
 
 async def test_ending_a_deleted_session_does_not_recreate_it(repo):
@@ -135,7 +144,9 @@ async def test_full_call_and_delete_everything_on_firestore(tmp_path):
             summary = (await http.get("/api/me/summary")).json()
             assert (summary["cue_count"], summary["alert_count"], summary["session_count"]) == (5, 1, 1)
             assert "threatened the user" in (await http.get(f"/api/report/{session_id}")).json()["report"]
-            assert (await http.delete("/api/me/data")).json() == {"sessions": 1, "cue_logs": 5, "alerts": 1}
+            assert (await http.delete("/api/me/data")).json() == {
+                "sessions": 1, "cue_logs": 5, "alerts": 1, "contacts": 0, "profile": 0,
+            }
             assert (await http.get("/api/me/summary")).json()["cue_count"] == 0
     finally:
         server.should_exit = True

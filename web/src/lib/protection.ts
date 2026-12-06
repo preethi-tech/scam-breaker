@@ -74,6 +74,11 @@ export function loadSettings(storage: Pick<Storage, "getItem"> = localStorage): 
   }
 }
 
+/** Delete Everything also forgets this phone's saved contacts and returns to the default mode. */
+export function clearSettings(storage: Pick<Storage, "removeItem"> = localStorage): void {
+  storage.removeItem(KEY);
+}
+
 export function saveSettings(settings: ProtectionSettings, storage: Pick<Storage, "setItem"> = localStorage): void {
   storage.setItem(KEY, JSON.stringify(settings));
 }

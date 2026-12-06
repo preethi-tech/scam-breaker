@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, type Contact, type Profile, type Summary } from "../lib/api";
 import { Banner } from "../components/Banner";
 import { Button, Card } from "../components/ui";
+import { clearSettings } from "../lib/protection";
 
 export function Privacy({ refreshKey, onDeleted }: { refreshKey: unknown; onDeleted: () => void }) {
   const [summary, setSummary] = useState<Summary | null>(null);
@@ -38,12 +39,19 @@ export function Privacy({ refreshKey, onDeleted }: { refreshKey: unknown; onDele
           <Button tone="danger" className="mt-3 w-full" onClick={() => setConfirming(true)}>Delete everything</Button>
         ) : (
           <div className="mt-3 space-y-2">
-            <p className="font-semibold">Delete all logged warning signs, alerts and calls now?</p>
+            <p className="font-semibold">
+              Delete all calls, warning signs, alerts, trusted contacts, your details and the saved contacts on this
+              phone now? This cannot be undone.
+            </p>
             <div className="flex gap-3">
               <Button tone="danger" onClick={async () => {
                 const counts = await api.deleteEverything();
+                clearSettings();
                 setConfirming(false);
-                setMessage(`Deleted ${counts.cue_logs} warning signs, ${counts.alerts} alerts, ${counts.sessions} calls.`);
+                setMessage(
+                  `Deleted ${counts.sessions} calls, ${counts.cue_logs} warning signs, ${counts.alerts} alerts, ` +
+                  `${counts.contacts} trusted contacts${counts.profile ? " and your details" : ""}.`,
+                );
                 onDeleted();
                 await load();
               }}>Yes, delete</Button>
