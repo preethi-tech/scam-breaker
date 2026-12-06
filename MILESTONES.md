@@ -533,6 +533,54 @@ rate here is optimistic for unseen calls. Offline (scripted stand-in): 31 / 31.
 
 ---
 
+## M9: Next phase, from the organisers' prototype feedback (planned, not started)
+
+Feedback: "provide a granular latency breakdown from scam cue to spoken intervention and test barge-in reliability
+under noisy call conditions. Validating false-alarm rates on genuine regional calls will also be key to user trust."
+
+| Ask | Where we stand | Gap |
+|---|---|---|
+| Latency, cue to spoken warning | Partial. `metrics.latency` gives voice start → first evidence, voice start → decision, decision → whisper, decision → Gemini voice. The eval gives sentence end → assessment (median 1.28 s) and sentence end → warning (median 1.14 s). | No hop-by-hop chain, no network or device-playback leg, the Firestore write sits unmeasured on the path before the warning, medians only from single runs. |
+| Barge-in under noise | Designed, not tested. `NO_INTERRUPTION` keeps caller speech from cutting the guardian, the caller is held during the whisper, the gate keeps the whisper off the caller leg. | No noisy audio anywhere in the tests or the eval; no test of the caller talking through the warning, or of the user stopping it. |
+| False alarms on genuine regional calls | Partial. 14 genuine calls in en, hi, ta and Hinglish: 0 spoken, 1 warning-only false alarm. | Synthetic voices, single runs, 4 languages, and the prompt names the same kinds of genuine call, so the rate is optimistic. |
+
+### 1. Latency breakdown, hop by hop
+Stages, each a `metrics.mark` (in memory, numbers only, as today):
+1. caller sentence ends (last voiced chunk in the bridge)
+2. assessment arrives from Gemini (covers end-of-speech detection, fixed at 250 ms, plus model time; reported as
+   one hop, since Gemini does not expose the split; the 250 ms is stated, the rest is model time)
+3. engine decision (microseconds today)
+4. cue-log write to Firestore. **Today this runs before the warning: move it after the warning is sent** (the open
+   write-order decision; this feedback settles it)
+5. gate opens and the first warning byte leaves the server
+6. first warning byte reaches the user's device (the page sends back a timestamped receipt)
+7. playback starts on the device (Web Audio scheduled start time)
+Report p50 and p95 over 3 runs of every scam call, per language, in the eval and in `docs/LATENCY.md`, with the
+server-side legs and the network/device legs shown separately, plus a waterfall chart for one call.
+
+### 2. Barge-in and noise
+- Noise set made at eval time from the existing recordings, never stored: phone-band filter (8 kHz, G.711),
+  street, market, traffic, TV and crowd-babble noise at 20, 10 and 5 dB signal-to-noise, 1 to 3% packet loss,
+  and crosstalk (the user talking over the caller).
+- Barge-in tests: the caller talks without pause through the whole warning; the user talks during the warning;
+  the user taps Stop during the warning. Measure: warning completed (or stopped within 300 ms on Stop), nothing
+  of the warning reaches the caller (must stay 0 bytes), the hold ends cleanly, assessments resume after it.
+- Noise effects to measure: sentence ends that are never detected (constant noise), the energy-based voice check
+  in the bridge (`is_voiced`) firing on noise, and detection rate, false alarms and latency against SNR.
+- If continuous noise stops sentence ends: a server-side fallback that asks for an assessment after 6 s of caller
+  audio with no assessment.
+
+### 3. False alarms on genuine regional calls
+- Grow the genuine set to 50+ calls written separately from the prompt (held out), across Hindi, Tamil, Telugu,
+  Kannada, Malayalam, Bengali, Marathi and code-mixed speech, and the hard cases: real bank fraud desks, courier
+  OTPs, loan recovery, police, hospitals, government schemes, family money requests.
+- A small set of real human voices recorded with volunteers' written consent, as test fixtures only.
+- 3 runs each; report the rate with a 95% Wilson interval, per language, separately for warning-only and spoken.
+- New languages need the warning line translated, checked by a native speaker, and recorded.
+- Target before a pilot: spoken false alarms 0, upper 95% bound under 2%; warning-only false alarms under 5%.
+
+---
+
 ## Test console (built ahead of M4–M6 so the work so far can be tried by hand)
 
 A light UI and the smallest backend it needs. Everything below is shaped to grow into the real M4, M5 and M6 files.
