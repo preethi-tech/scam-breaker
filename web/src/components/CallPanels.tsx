@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import { api, type Contact } from "../lib/api";
 import type { CallState } from "../lib/callState";
 import { CUE_INFO, cueLabel, scamKindLabel, type Latency } from "../lib/events";
 import { Button, Card, Icon } from "./ui";
@@ -146,6 +148,65 @@ const TIMING: [keyof Latency, string][] = [
 
 const duration = (ms: number): string => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
 
+/** What to do next, by how the call ended. Plain steps from the outcome only: nothing from the call itself. */
+const NEXT_STEPS: Record<string, { title: string; steps: string[] }> = {
+  intervened: {
+    title: "What to do now",
+    steps: [
+      "Do not call the number back, and do not pay or share any code.",
+      "Tell someone you trust, now. Scammers rely on you staying alone.",
+      "If you already paid or shared a code or PIN, call your bank to block it, then 1930, within the hour.",
+    ],
+  },
+  checked: {
+    title: "Before you pay",
+    steps: [
+      "Call them back on the number you have saved for them, or video call.",
+      "A real friend or relative will be glad you checked.",
+      "Never share an OTP or PIN, whoever it is.",
+    ],
+  },
+  warned: {
+    title: "Stay careful",
+    steps: ["The call raised warning signs. Do not pay or share any code because of this call."],
+  },
+};
+
+/** "Call family now": the user's trusted contacts, then the helpline. Only after a call that raised concern. */
+function NextSteps({ outcome }: { outcome: string | null }) {
+  const [contacts, setContacts] = useState<Contact[]>([]);
+  const advice = NEXT_STEPS[outcome ?? ""];
+  useEffect(() => {
+    if (advice) api.contacts().then(setContacts, () => setContacts([]));
+  }, [advice]);
+  if (!advice) return null;
+  const serious = outcome === "intervened";
+  return (
+    <div className="mt-4 rounded-2xl border border-white/10 bg-black/20 p-3">
+      <p className="font-semibold">{advice.title}</p>
+      <ol className="mt-1 list-decimal space-y-1 pl-5 text-slate-300">
+        {advice.steps.map((step) => <li key={step}>{step}</li>)}
+      </ol>
+      <div className="mt-3 grid gap-2">
+        {contacts.map((c) => (
+          <a key={c.id ?? c.phone} href={`tel:${c.phone}`}
+            className="min-h-12 rounded-2xl bg-white px-5 py-3 text-center font-semibold text-slate-950">
+            Call {c.name} now
+          </a>
+        ))}
+        {contacts.length === 0 && (
+          <p className="text-sm text-slate-400">Add someone to tell under Privacy &amp; data in the menu, so next time it is one tap.</p>
+        )}
+        {serious && (
+          <a href="tel:1930" className="min-h-12 rounded-2xl bg-red-600 px-5 py-3 text-center font-semibold text-white">
+            Call 1930 (cybercrime helpline)
+          </a>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function CallSummary({ state, onFamily, onReport, onAgain }:
   { state: CallState; onFamily: () => void; onReport: () => void; onAgain: () => void }) {
   const timing = TIMING.filter(([key]) => state.latency?.[key] !== undefined);
@@ -164,6 +225,7 @@ export function CallSummary({ state, onFamily, onReport, onAgain }:
           ))}
         </dl>
       )}
+      <NextSteps outcome={state.outcome} />
       <div className="mt-4 grid grid-cols-2 gap-2">
         <Button onClick={onFamily} disabled={!state.alert}>Family alert</Button>
         <Button onClick={onReport} disabled={!state.sessionId}>1930 report</Button>

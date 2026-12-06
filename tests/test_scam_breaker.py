@@ -253,7 +253,8 @@ async def test_batch_metrics():
             row["hit"] += interrupted if expected(scn) == "speak" else checked and not interrupted
     print(f"\n{'language':<10}{'genuine':>8}{'spoken FP':>10}{'scams':>7}{'recall':>8}")
     for lang, r in sorted(by_lang.items()):
-        print(f"{lang:<10}{r['genuine']:>8}{r['fp']:>10}{r['scam']:>7}{r['hit'] / r['scam']:>8.2f}")
+        recall = r['hit'] / r['scam'] if r['scam'] else float('nan')
+        print(f"{lang:<10}{r['genuine']:>8}{r['fp']:>10}{r['scam']:>7}{recall:>8.2f}")
     genuine = sum(r["genuine"] for r in by_lang.values())
     fpr = sum(r["fp"] for r in by_lang.values()) / genuine
     recall = sum(r["hit"] for r in by_lang.values()) / sum(r["scam"] for r in by_lang.values())

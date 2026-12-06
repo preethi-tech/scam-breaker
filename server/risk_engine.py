@@ -14,8 +14,9 @@ genuine call and the scam use the same words. The user recognising the voice pro
 "new number" is the scam's opening line), so it never lowers the risk. What separates them is a check the scammer
 cannot pass: calling back on the saved number, or a video call. So while such a call shows no sign beyond money,
 urgency and secrecy, the response is CHECK: a medium risk, a card and one spoken "call them back first" nudge,
-with no hold. It becomes a full intervention as soon as the caller threatens, claims authority, asks for a code
-or an app, or keeps the user on the line.
+with no hold. Merely being "someone new on a new number", with no request yet, is nothing to act on: the meter
+stays light and the call stays silent until there is an ask. It becomes a full intervention as soon as the
+caller threatens, claims authority, asks for a code or an app, or keeps the user on the line.
 Thresholds come from config so they can be tuned without code changes.
 """
 import time
@@ -37,6 +38,7 @@ FAMILIAR_PRETEXT = "relative_emergency"
 # card details, says they are sending money or installing an app now.
 USER_RESPONSES = ("NONE", "VERIFYING", "COMPLYING")
 CHECK_SCORE = 55  # the meter for a "someone you know, new number" call: medium, never red
+NO_ASK_SCORE = 25  # the same call before the caller has asked for anything: light
 
 VERDICTS = ("NORMAL", "UNCLEAR", "LIKELY_SCAM", "SCAM")
 VERDICT_SCORES = {"NORMAL": 0, "UNCLEAR": 25, "LIKELY_SCAM": 60, "SCAM": 90}  # the risk meter, 0 to 100
@@ -108,7 +110,9 @@ class RiskEngine:
         if self.latest is None:
             return 0
         score = VERDICT_SCORES[self.latest.verdict]
-        return min(score, CHECK_SCORE) if self.familiar_call() else score
+        if self.familiar_call():
+            return min(score, CHECK_SCORE if self.cues else NO_ASK_SCORE)
+        return score
 
     def familiar_call(self) -> bool:
         """Someone who sounds like family or a friend asks for help, with nothing a real one would never need."""
@@ -154,7 +158,7 @@ class RiskEngine:
         if self.in_cooldown() or self.latest is None:
             return NONE
         if self.familiar_call():
-            return CHECK if self.latest.verdict in ("LIKELY_SCAM", "SCAM") else NONE
+            return CHECK if self.cues and self.latest.verdict in ("LIKELY_SCAM", "SCAM") else NONE
         if (
             self.latest.verdict == "SCAM"
             and self.latest.confidence >= self.speak_confidence

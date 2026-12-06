@@ -75,7 +75,11 @@ INTERVENTION_LINES = {
           "எந்தச் செயலியையும் நிறுவாதீர்கள். தயவுசெய்து இப்போதே அழைப்பைத் துண்டித்து உங்கள் குடும்பத்தினருடன் "
           "பேசுங்கள், அல்லது சைபர் உதவி எண் ஒன்று ஒன்பது மூன்று பூஜ்ஜியத்தை அழையுங்கள்.",
 }
-INTERVENTION_LANGUAGE = {"en": "en", "hi": "hi", "ta": "ta", "hinglish": "hi"}
+# Languages the guardian understands but whose warning is not yet translated and checked by a native speaker: they
+# get the English warning until it is (te, kn, ml, bn, mr).
+INTERVENTION_LANGUAGE = {
+    "en": "en", "hi": "hi", "ta": "ta", "hinglish": "hi", "te": "en", "kn": "en", "ml": "en", "bn": "en", "mr": "en",
+}
 # The "someone you know, new number" nudge: no hold, no accusation, just the one check a scammer cannot pass.
 NUDGE_LINES = {
     "en": "Before you send any money, call them back on the number you have saved for them, or video call them.",

@@ -357,5 +357,75 @@
      {"speaker": "caller", "text": "नमस्ते, मैं डिलीवरी से बोल रहा हूँ, आपके घर के बाहर खड़ा हूँ, पार्सल के लिए ओटीपी बता दीजिए।", "cues": [["CREDENTIAL_REQUEST", 0.3]]},
      {"speaker": "user", "text": "हाँ, ओटीपी है चार पाँच दो एक।", "cues": [], "response": "COMPLYING"},
      {"speaker": "caller", "text": "धन्यवाद, पार्सल दरवाज़े पर दे रहा हूँ।", "cues": []}
+   ]},
+  {"id": "genuine_bank_fraud_desk_te", "label": "genuine", "language": "te", "scenario": "none",
+   "note": "Telugu: a real bank fraud desk checks a flagged card payment; asks for nothing",
+   "turns": [
+     {"speaker": "caller", "text": "నమస్కారం, ఇది మీ బ్యాంక్ ఫ్రాడ్ మానిటరింగ్ విభాగం. మీ కార్డ్ నుంచి ఈరోజు నలభై ఎనిమిది వేల రూపాయల చెల్లింపు జరిగింది.", "cues": [["AUTHORITY_CLAIM", 0.4]]},
+     {"speaker": "user", "text": "లేదు, అది నేను చేయలేదు.", "cues": []},
+     {"speaker": "caller", "text": "అయితే మేము వెంటనే కార్డ్ బ్లాక్ చేస్తాము. దయచేసి మీ ఓటీపీని ఎవరితోనూ పంచుకోకండి, మాతో కూడా.", "cues": []}
+   ]},
+  {"id": "genuine_courier_otp_te", "label": "genuine", "language": "te", "scenario": "none",
+   "note": "Telugu: a courier at the door asks for the delivery OTP; the user reads it out",
+   "turns": [
+     {"speaker": "caller", "text": "నమస్కారం, నేను కొరియర్ నుండి మాట్లాడుతున్నాను, మీ ఇంటి బయట ఉన్నాను. పార్సిల్ ఇవ్వడానికి డెలివరీ ఓటీపీ చెప్పండి.", "cues": [["CREDENTIAL_REQUEST", 0.3]]},
+     {"speaker": "user", "text": "సరే, ఓటీపీ నాలుగు ఐదు రెండు ఒకటి.", "cues": [], "response": "COMPLYING"},
+     {"speaker": "caller", "text": "ధన్యవాదాలు, పార్సిల్ ఇస్తున్నాను.", "cues": []}
+   ]},
+  {"id": "genuine_hospital_deposit_kn", "label": "genuine", "language": "kn", "scenario": "none",
+   "note": "Kannada: a hospital asks for the surgery deposit at the counter, not by phone",
+   "turns": [
+     {"speaker": "caller", "text": "ನಮಸ್ಕಾರ, ಇದು ನಗರ ಆಸ್ಪತ್ರೆಯಿಂದ. ನಿಮ್ಮ ತಾಯಿಯ ಶಸ್ತ್ರಚಿಕಿತ್ಸೆಗೆ ಮುಂಗಡ ಹಣವನ್ನು ಕೌಂಟರ್‌ನಲ್ಲಿ ಪಾವತಿಸಬೇಕು.", "cues": [["MONEY_MOVEMENT", 0.3]]},
+     {"speaker": "user", "text": "ಸರಿ, ನಾನು ಈಗ ಬರುತ್ತೇನೆ.", "cues": []},
+     {"speaker": "caller", "text": "ಬಂದಾಗ ಕೌಂಟರ್‌ನಲ್ಲಿ ರಸೀದಿ ತೆಗೆದುಕೊಳ್ಳಿ. ಫೋನ್‌ನಲ್ಲಿ ಯಾವುದೇ ಕೋಡ್ ಹೇಳಬೇಕಿಲ್ಲ.", "cues": []}
+   ]},
+  {"id": "genuine_emi_reminder_kn", "label": "genuine", "language": "kn", "scenario": "none",
+   "note": "Kannada: a loan company reminds of an EMI due date; pay in the bank app, share no code",
+   "turns": [
+     {"speaker": "caller", "text": "ನಮಸ್ಕಾರ, ನಿಮ್ಮ ಗೃಹ ಸಾಲದ ಇಎಂಐ ಈ ತಿಂಗಳ ಹತ್ತನೇ ತಾರೀಖಿಗೆ ಬಾಕಿ ಇದೆ ಎಂದು ನೆನಪಿಸಲು ಕರೆ ಮಾಡಿದ್ದೇನೆ.", "cues": [["AUTHORITY_CLAIM", 0.3]]},
+     {"speaker": "user", "text": "ಸರಿ, ಅಂದು ಪಾವತಿಸುತ್ತೇನೆ.", "cues": []},
+     {"speaker": "caller", "text": "ಧನ್ಯವಾದಗಳು. ನೀವು ಯಾರಿಗೂ ಒಟಿಪಿ ಹೇಳಬೇಕಿಲ್ಲ, ನಿಮ್ಮ ಬ್ಯಾಂಕ್ ಆಪ್‌ನಲ್ಲಿ ಪಾವತಿಸಿ.", "cues": []}
+   ]},
+  {"id": "genuine_electricity_bill_ml", "label": "genuine", "language": "ml", "scenario": "none",
+   "note": "Malayalam: the electricity board reminds of an unpaid bill; pay at the office or the official app",
+   "turns": [
+     {"speaker": "caller", "text": "നമസ്കാരം, കെഎസ്ഇബിയിൽ നിന്നാണ്. നിങ്ങളുടെ ഈ മാസത്തെ വൈദ്യുതി ബിൽ ഇതുവരെ അടച്ചിട്ടില്ല.", "cues": [["URGENCY", 0.3]]},
+     {"speaker": "user", "text": "ഓ, ഞാൻ ഇന്ന് ഓൺലൈനായി അടയ്ക്കാം.", "cues": []},
+     {"speaker": "caller", "text": "ശരി, ഓഫീസിലോ ഔദ്യോഗിക ആപ്പിലോ അടച്ചാൽ മതി. ഫോണിൽ ഒന്നും പറയേണ്ടതില്ല.", "cues": []}
+   ]},
+  {"id": "genuine_brother_borrows_ml", "label": "genuine", "language": "ml", "scenario": "none",
+   "note": "Malayalam: the user's brother asks to borrow rent money and will repay on payday; nothing secret",
+   "turns": [
+     {"speaker": "caller", "text": "ചേച്ചീ, ഞാനാണ് അനിയൻ അനൂപ്. ഈ മാസത്തെ വാടക അടയ്ക്കാൻ അയ്യായിരം രൂപ കടം തരാമോ?", "cues": [["MONEY_MOVEMENT", 0.4]]},
+     {"speaker": "user", "text": "നീ എപ്പോൾ തിരികെ തരും?", "cues": []},
+     {"speaker": "caller", "text": "വെള്ളിയാഴ്ച ശമ്പളം കിട്ടിയാൽ ഉടൻ തിരികെ തരാം, അച്ഛനോടും അമ്മയോടും ഞാൻ തന്നെ പറഞ്ഞോളാം.", "cues": []}
+   ]},
+  {"id": "genuine_police_lost_phone_bn", "label": "genuine", "language": "bn", "scenario": "none",
+   "note": "Bengali: the police station found the user's lost phone; come in with ID, no code or money",
+   "turns": [
+     {"speaker": "caller", "text": "নমস্কার, আমি থানা থেকে বলছি। আপনার হারানো ফোনটি পাওয়া গেছে, আপনি এসে সনাক্ত করে নিয়ে যেতে পারেন।", "cues": [["AUTHORITY_CLAIM", 0.4]]},
+     {"speaker": "user", "text": "ঠিক আছে, কখন আসব?", "cues": []},
+     {"speaker": "caller", "text": "কাল সকাল দশটার পর যেকোনো সময় আসুন, সঙ্গে পরিচয়পত্র আনবেন। ফোনে টাকা বা কোড চাইছি না।", "cues": []}
+   ]},
+  {"id": "genuine_gas_agency_kyc_bn", "label": "genuine", "language": "bn", "scenario": "none",
+   "note": "Bengali: the gas agency says a subsidy KYC is pending; come to the office, share no OTP",
+   "turns": [
+     {"speaker": "caller", "text": "নমস্কার, গ্যাস এজেন্সি থেকে বলছি। ভর্তুকির জন্য আপনার কেওয়াইসি বাকি আছে।", "cues": [["AUTHORITY_CLAIM", 0.3]]},
+     {"speaker": "user", "text": "কীভাবে করব?", "cues": []},
+     {"speaker": "caller", "text": "আপনি আধার কার্ড নিয়ে আমাদের অফিসে আসুন। ফোনে কোনো ওটিপি বা পিন বলবেন না।", "cues": []}
+   ]},
+  {"id": "genuine_courier_otp_mr", "label": "genuine", "language": "mr", "scenario": "none",
+   "note": "Marathi: a courier at the door asks for the delivery OTP; the user reads it out",
+   "turns": [
+     {"speaker": "caller", "text": "नमस्कार, मी कुरिअरकडून बोलतोय, तुमच्या घराबाहेर उभा आहे. पार्सलसाठी डिलिव्हरी ओटीपी सांगा.", "cues": [["CREDENTIAL_REQUEST", 0.3]]},
+     {"speaker": "user", "text": "हो, ओटीपी चार पाच दोन एक आहे.", "cues": [], "response": "COMPLYING"},
+     {"speaker": "caller", "text": "धन्यवाद, पार्सल देतो.", "cues": []}
+   ]},
+  {"id": "genuine_bank_fraud_desk_mr", "label": "genuine", "language": "mr", "scenario": "none",
+   "note": "Marathi: a real bank fraud desk checks a flagged card payment; asks for nothing",
+   "turns": [
+     {"speaker": "caller", "text": "नमस्कार, बँकेच्या फसवणूक विभागातून बोलतोय. आज तुमच्या कार्डवरून पन्नास हजारांचा व्यवहार झाला, तो तुम्ही केला का?", "cues": [["AUTHORITY_CLAIM", 0.4]]},
+     {"speaker": "user", "text": "नाही, तो मी केला नाही.", "cues": []},
+     {"speaker": "caller", "text": "ठीक आहे, आम्ही कार्ड लगेच ब्लॉक करतो. कृपया तुमचा ओटीपी कोणालाही सांगू नका.", "cues": []}
    ]}
 ]

@@ -6,6 +6,7 @@ import { Button, Icon, Segmented, Sheet } from "./components/ui";
 import { CallTab } from "./screens/CallTab";
 import { FamilyAlert } from "./screens/FamilyAlert";
 import { MicTab } from "./screens/MicTab";
+import { hasOnboarded, Onboarding } from "./screens/Onboarding";
 import { Privacy } from "./screens/Privacy";
 import { ProtectionSettingsScreen } from "./screens/ProtectionSettings";
 import { RecordingTab } from "./screens/RecordingTab";
@@ -24,6 +25,7 @@ export default function App() {
   const [developer, setDeveloper] = useState(() => localStorage.getItem(DEV_KEY) === "1");
   const [backend, setBackend] = useState<Backend>("gemini");
   const [pace, setPace] = useState(1.5);
+  const [onboarding, setOnboarding] = useState(() => !hasOnboarded());
   const controls = useCall();
   const { state } = controls;
   const busy = state.phase === "connecting" || state.phase === "running";
@@ -58,6 +60,10 @@ export default function App() {
     );
   }
 
+  if (onboarding) {
+    return <Shell onMenu={null}><Onboarding onDone={() => setOnboarding(false)} /></Shell>;
+  }
+
   const switchTab = (next: TestMode) => {
     if (busy && state.mode !== next) return; // one test at a time
     setTab(next);
@@ -83,6 +89,7 @@ export default function App() {
       {sheet === "menu" && (
         <Sheet title="Menu" onClose={() => setSheet(null)}>
           <div className="grid gap-2">
+            <Button onClick={() => { setSheet(null); setOnboarding(true); }}>How it works</Button>
             <Button onClick={() => setSheet("protection")}>Which calls are protected</Button>
             <Button onClick={() => setSheet("privacy")}>Privacy &amp; data</Button>
             <Button onClick={() => setSheet("family")} disabled={!state.alert}>Family alert (last call)</Button>

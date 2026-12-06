@@ -25,7 +25,10 @@ from server.guardian_agent import INTERVENTION_LINES, NUDGE_LINES  # noqa: E402
 from server.mock_call_streamer import FIXTURES_DIR, NOTICE_TEXT, turn_fixture  # noqa: E402
 from server.scenarios import SCENARIOS  # noqa: E402
 
-LANGUAGE_CODES = {"en": "en-IN", "hi": "hi-IN", "ta": "ta-IN", "hinglish": "en-IN"}  # Hinglish lines are romanised
+LANGUAGE_CODES = {  # Hinglish lines are romanised
+    "en": "en-IN", "hi": "hi-IN", "ta": "ta-IN", "hinglish": "en-IN",
+    "te": "te-IN", "kn": "kn-IN", "ml": "ml-IN", "bn": "bn-IN", "mr": "mr-IN",
+}
 VOICE_TIERS = ("Neural2", "Wavenet", "Standard")  # preferred first
 PRICE_PER_MILLION_CHARS = {"Neural2": 16.0, "Wavenet": 16.0, "Standard": 4.0}
 

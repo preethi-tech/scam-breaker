@@ -6,7 +6,7 @@ from conftest import CALLER_CHUNK, USER_CHUNK, FakeClock, FakeLeg, expected, mak
 
 from server import metrics
 from server.bridge import CALLER_AUDIO, NUDGE, USER_AUDIO, WHISPER, Bridge, Mixer
-from server.risk_engine import CHECK, CHECK_SCORE, NONE, SPEAK, WARN, Assessment, RiskEngine
+from server.risk_engine import CHECK, CHECK_SCORE, NO_ASK_SCORE, NONE, SPEAK, WARN, Assessment, RiskEngine
 
 CALLER = b"\x10\x01" * 1600  # 100 ms at 16 kHz
 USER = b"\x20\x02" * 1600
@@ -102,6 +102,13 @@ def test_anything_a_real_relative_never_needs_makes_it_a_full_intervention(sign)
     assert eng.assess(relative("SCAM", "MONEY_MOVEMENT"))[0] == CHECK
     assert eng.assess(relative("SCAM", "MONEY_MOVEMENT", sign))[0] == SPEAK
     assert eng.score == 90
+
+
+def test_someone_on_a_new_number_who_has_asked_for_nothing_is_nothing_to_act_on():
+    eng = RiskEngine("s1", clock=FakeClock())
+    decision, _ = eng.assess(relative("LIKELY_SCAM"))
+    assert decision == NONE and eng.score == NO_ASK_SCORE, "light, and silent"
+    assert eng.assess(relative("LIKELY_SCAM", "MONEY_MOVEMENT"))[0] == CHECK, "until the ask"
 
 
 def test_an_unclear_familiar_call_stays_silent():
