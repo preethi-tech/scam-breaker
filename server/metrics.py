@@ -34,6 +34,12 @@ def note(session_id: str, name: str, ms: int) -> None:
     _notes[session_id].setdefault(name, ms)
 
 
+def call_seconds(session_id: str) -> int:
+    """Whole seconds from the first audio the call received to now (0 if it never heard any)."""
+    stamps = [at for stage, at in _marks.get(session_id, []) if stage == "audio_in"]
+    return round(now() - stamps[0]) if stamps else 0
+
+
 def marks(session_id: str) -> list[tuple[str, float]]:
     return list(_marks.get(session_id, []))
 

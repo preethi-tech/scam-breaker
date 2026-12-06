@@ -257,12 +257,18 @@ class SessionTools:
     async def hangup(self) -> None:
         self.bridge.end_intervention()
         await self.repo.end_session(self.session_id, self.max_score, self.outcome)
-        log.info("ended session=%s outcome=%s", self.session_id, self.outcome)
+        latency = metrics.latency(self.session_id)
+        # One line per call for the Cloud Monitoring dashboard. Numbers and ids only: no words, no audio.
+        log.info(
+            "call_summary session=%s outcome=%s max_score=%d seconds=%d first_cue_ms=%s speak_ms=%s",
+            self.session_id, self.outcome, self.max_score, metrics.call_seconds(self.session_id),
+            latency.get("first_cue_ms", "-"), latency.get("speak_ms", "-"),
+        )
         await self.ui({
             "type": "ended",
             "outcome": self.outcome,
             "max_risk_score": self.max_score,
-            "latency": metrics.latency(self.session_id),
+            "latency": latency,
         })
 
     def _cue_types_in_order(self) -> list[str]:
