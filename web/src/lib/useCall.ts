@@ -65,6 +65,7 @@ export function useCall() {
   useEffect(() => teardown, [teardown]);
 
   const onEvent = useCallback((event: UiEvent) => {
+    if (event.type === "risk" && event.cooldown && event.score === 0) player.current?.stopWarning(); // stopped
     dispatchRaw({ ...event, at: Date.now() });
     if (event.type === "warning") navigator.vibrate?.(200);
     if (event.type === "intervention") {
@@ -176,6 +177,7 @@ export function useCall() {
   );
 
   const send = useCallback((type: "stop" | "not_a_scam" | "hangup") => {
+    if (type !== "hangup") player.current?.stopWarning(); // at once, on this phone, before the server hears of it
     if (ui.current?.readyState === WebSocket.OPEN) ui.current.send(JSON.stringify({ type }));
   }, []);
 

@@ -14,11 +14,13 @@ const MAX_BEHIND_SECONDS = 0.4;
 
 /** Plays PCM frames from the server back to back. Must be created from a click (browser autoplay rules). */
 export class FramePlayer {
-  private ctx = new AudioContext({ latencyHint: "interactive" });
   private nextTime = 0;
+  private warning = new Set<AudioBufferSourceNode>(); // warning audio scheduled and not yet finished
   bytes = { caller: 0, whisper: 0 };
   dropped = 0;
   private speakingUntil = 0; // when the last scheduled notice or warning finishes
+
+  constructor(private ctx: AudioContext = new AudioContext({ latencyHint: "interactive" })) {}
 
   /** True while a notice or warning is playing, plus a short tail for the speaker's echo to die away. */
   isSpeaking(): boolean {
@@ -54,9 +56,27 @@ export class FramePlayer {
     source.start(this.nextTime);
     this.nextTime += buffer.duration;
     if (tag === FRAME_WHISPER || tag === FRAME_NOTICE) this.speakingUntil = this.nextTime;
+    if (tag === FRAME_WHISPER) {
+      this.warning.add(source);
+      source.onended = () => this.warning.delete(source);
+    }
     if (tag === FRAME_WHISPER) this.bytes.whisper += frame.byteLength - 1;
     else this.bytes.caller += frame.byteLength - 1;
     return tag === FRAME_WHISPER ? heardIn : null;
+  }
+
+  /** The user stopped the warning: silence it now, including audio already received and queued. Barge-in must
+   * not wait for the server: the recorded warning arrives in one piece, up to 13 s long. Returns the number of
+   * pieces silenced. */
+  stopWarning(): number {
+    const stopped = this.warning.size;
+    for (const source of this.warning) source.stop();
+    this.warning.clear();
+    if (stopped > 0) {
+      this.nextTime = this.ctx.currentTime;
+      this.speakingUntil = this.ctx.currentTime; // the echo tail in isSpeaking still applies
+    }
+    return stopped;
   }
 
   close(): void {
