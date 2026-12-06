@@ -40,7 +40,6 @@ export interface CallState {
   input: InputMode | null;
   roomCode: string | null; // live call: the code the caller's device joins with
   startedAt: number | null; // ms, when the call started on this device
-  notice: string | null;
   score: number;
   level: RiskLevel;
   cues: string[];
@@ -72,7 +71,6 @@ export const initialState: CallState = {
   input: null,
   roomCode: null,
   startedAt: null,
-  notice: null,
   score: 0,
   level: "low",
   cues: [],
@@ -106,7 +104,6 @@ function describe(e: UiEvent): string {
   switch (e.type) {
     case "room": return `live room ${e.code} open; waiting for the caller`;
     case "started": return `started (${e.backend} guardian, ${e.input} input, ${e.language})`;
-    case "notice": return `notice played${e.audio ? "" : " (text only, no recording)"}`;
     case "script_line": return `${e.speaker} line ${e.n}/${e.of}`;
     case "risk": return `risk ${e.score} (${e.level})${e.cooldown ? " cooldown" : ""}`;
     case "cue": return `cue ${e.cue_type} ${e.confidence}`;
@@ -145,8 +142,6 @@ export function reducer(state: CallState, action: Action): CallState {
       return { ...next, roomCode: action.code };
     case "started":
       return { ...next, phase: "running", input: action.input, startedAt: action.at ?? null };
-    case "notice":
-      return { ...next, notice: action.text };
     case "script_line":
       return { ...next, lines: [...state.lines, { n: action.n, of: action.of, speaker: action.speaker, text: action.text }] };
     case "risk": {

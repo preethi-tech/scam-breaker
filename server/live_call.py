@@ -30,7 +30,6 @@ from server.mock_call_streamer import (
     UiLeg,
     announce,
     build_call,
-    play_notice,
 )
 from server.repository import Repository
 
@@ -101,7 +100,7 @@ async def start_live_call(
 ) -> ActiveCall:
     """Starts the call with nobody listening, and tells the user's phone who is calling so it can choose.
 
-    fixtures_dir supplies the recorded notice (and the scripted whisper used by offline tests).
+    fixtures_dir supplies the recorded warning (and the scripted whisper used by offline tests).
     """
     scenario = {"id": "live", "language": language, "turns": []}
     call = await build_call(
@@ -131,7 +130,7 @@ async def start_solo_call(
     """One device is both ends: its audio (live mic, or a recording it decodes and streams) is the caller.
 
     The guardian hears it exactly as it hears a caller. Nothing is echoed back to the device, which still
-    gets the notice and the whisper. There is no other person, so the caller leg is a byte counter.
+    gets the whisper. There is no other person, so the caller leg is a byte counter.
     """
     scenario = {"id": source, "language": language, "turns": []}
     user_leg = UiLeg(channel, drop=frozenset({CALLER_AUDIO}))
@@ -139,7 +138,6 @@ async def start_solo_call(
         session_id, scenario, backend_name, user_id, repo, channel, MockCallerLeg(), fixtures_dir, user_leg
     )
     await announce(call, SOLO_SOURCES[source])
-    await play_notice(call)
     return call
 
 
@@ -173,7 +171,6 @@ async def start_protection(call: ActiveCall) -> bool:
     call.tools.outcome = "clear"
     log.info("protection on session=%s", call.session_id)
     await call.channel.event({"type": "protection", "state": "active"})
-    await play_notice(call, to_caller=False)
     return True
 
 

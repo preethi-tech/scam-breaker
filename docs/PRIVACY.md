@@ -119,7 +119,8 @@ Both are in transit, not stored.
   launch we will review the current Vertex AI data-governance terms, including any caching or abuse-monitoring
   settings, and turn off anything not needed.
 - **The caller is not told.**
-  - The "AI protection is on" notice plays to the protected user only, so a scammer is not warned off.
+  - Nothing is spoken when protection starts, to the caller or to you: the screen shows whether the call is
+    protected, and a scammer is not warned off.
   - Laws on one party monitoring a call differ, so this needs legal review before launch.
   - ScamBreaker never records, which is the main point of difference from call recording.
 - **The test calls are synthetic.** Every recording in `tests/fixtures` is text-to-speech of scripts we wrote. No
@@ -131,7 +132,7 @@ We do not claim compliance; that needs a legal review before launch.
 
 | Principle | How ScamBreaker follows it |
 |---|---|
-| Consent | You turn protection on and choose which calls; the notice plays when protection starts on a call |
+| Consent | You turn protection on and choose which calls; the screen shows when a call is protected |
 | Purpose limitation | Data is used only to warn you, alert your family and draft your report |
 | Data minimisation | Labels only: no audio, no words kept; saved contacts not analysed by default |
 | Storage limitation | 7-day automatic deletion; Delete Everything at any time |

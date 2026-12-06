@@ -102,7 +102,7 @@ def canary_scenarios(c: Canaries, fixtures: Path) -> list[dict[str, Any]]:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(pcm[:half] + c.audio + pcm[half:])
         made.append(scn)
-    for name in ("notice_en.pcm", "notice_hi.pcm", "intervention_en.pcm", "intervention_hi.pcm"):
+    for name in ("intervention_en.pcm", "intervention_hi.pcm"):
         if (FIXTURES_DIR / name).is_file():
             shutil.copy(FIXTURES_DIR / name, fixtures / name)
     return made

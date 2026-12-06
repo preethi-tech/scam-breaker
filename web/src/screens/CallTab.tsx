@@ -71,9 +71,6 @@ function ProtectedCall({ controls, summary }: { controls: CallControls; summary:
         </div>
       )}
       {state.caller && live && <p className="text-center text-sm text-slate-300">{SCREEN_TEXT[state.caller.reason]}</p>}
-      {state.notice && live && state.protection === "active" && (
-        <p className="text-center text-sm text-emerald-300">{state.notice}</p>
-      )}
       {!waiting && (
         <>
           <RiskMeter score={state.score} level={state.level} />

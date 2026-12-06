@@ -1,4 +1,4 @@
-"""Runs a scripted mock call: builds the call, plays the notice, then feeds the scenario turn by turn.
+"""Runs a scripted mock call: builds the call, then feeds the scenario turn by turn.
 
 Audio mode: if tests/fixtures/<scenario_id>/<NN>_<speaker>.pcm exists (16 kHz, 16-bit, mono, made by
 scripts/synthesize_scenarios.py), the caller's audio is streamed through the bridge, so it reaches the guardian
@@ -15,21 +15,17 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from server import metrics
-from server.bridge import CALLER_AUDIO, NOTICE, NUDGE, USER_AUDIO, WHISPER, Bridge, Leg
+from server.bridge import CALLER_AUDIO, NUDGE, USER_AUDIO, WHISPER, Bridge, Leg
 from server.guardian_agent import INTERVENTION_LANGUAGE, GeminiLiveBackend, GuardianBackend, create_backend
 from server.mock_bank_api import send_alert
 from server.repository import Repository
 from server.tools import SessionTools
 
 FIXTURES_DIR = Path(__file__).resolve().parents[1] / "tests" / "fixtures"
-FRAME_TAGS = {CALLER_AUDIO: 1, WHISPER: 2, NOTICE: 3, USER_AUDIO: 4, NUDGE: 5}  # first byte of every binary frame
+FRAME_TAGS = {CALLER_AUDIO: 1, WHISPER: 2, USER_AUDIO: 4, NUDGE: 5}  # first byte of every binary frame (3 is retired)
 CALLER_RATE = 16_000
 CHUNK_BYTES = CALLER_RATE * 2 // 10  # 100 ms of 16 kHz 16-bit mono
 TRAILING_SILENCE = b"\x00\x00" * CALLER_RATE  # 1 s, so the model's voice-activity detection ends the turn
-NOTICE_TEXT = {
-    "en": "AI scam protection is active for this call.",
-    "hi": "इस कॉल पर एआई स्कैम सुरक्षा चालू है।",
-}
 LIVE_TEXT_TURN_TIMEOUT = 40.0
 LIVE_QUIET_SECONDS = 4.0
 LIVE_MAX_SETTLE = 45.0
@@ -211,17 +207,6 @@ async def stream_pcm(send: Callable[[bytes], Awaitable[None]], pcm: bytes, realt
             await asyncio.sleep(0.1)
 
 
-async def play_notice(call: ActiveCall, to_caller: bool = True) -> None:
-    """'AI scam protection is active for this call', in English then Hindi. A live caller never hears it."""
-    played = False
-    for language in NOTICE_TEXT:
-        pcm = read_fixture(call.fixtures_dir / f"notice_{language}.pcm")
-        if pcm:
-            await call.bridge.play_notice(pcm, to_caller)
-            played = True
-    await call.channel.event({"type": "notice", "text": NOTICE_TEXT["en"], "audio": played})
-
-
 async def run_scenario(call: ActiveCall, pace: float = 1.0, show_script: bool = True, realtime: bool = True) -> None:
     """Feed every turn to the guardian: the caller's, and the user's too with HEAR_USER.
 
@@ -229,7 +214,6 @@ async def run_scenario(call: ActiveCall, pace: float = 1.0, show_script: bool = 
     end do we wait for its last reports. Injected text has no timing of its own, so each line waits for the
     model's turn instead.
     """
-    await play_notice(call)
     turns = call.scenario["turns"]
     live = isinstance(call.guardian, GeminiLiveBackend)
     for index, turn in enumerate(turns):

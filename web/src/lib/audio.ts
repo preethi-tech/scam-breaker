@@ -1,18 +1,17 @@
-import { FRAME_CALLER, FRAME_NOTICE, FRAME_NUDGE, FRAME_USER, FRAME_WHISPER } from "./events";
+import { FRAME_CALLER, FRAME_NUDGE, FRAME_USER, FRAME_WHISPER } from "./events";
 
 const RATES: Record<number, number> = {
   [FRAME_CALLER]: 16000,
-  [FRAME_NOTICE]: 16000,
   [FRAME_WHISPER]: 24000,
   [FRAME_USER]: 16000,
   [FRAME_NUDGE]: 24000,
 };
 // ScamBreaker's own voice: Stop silences it, and the mic is paused under it in mic mode.
-const OWN_VOICE = new Set([FRAME_WHISPER, FRAME_NOTICE, FRAME_NUDGE]);
+const OWN_VOICE = new Set([FRAME_WHISPER, FRAME_NUDGE]);
 const STOPPABLE = new Set([FRAME_WHISPER, FRAME_NUDGE]);
 // Voice between the two people must stay close to real time. When the network delivers a burst and playback
 // falls further behind than this, the late frame is dropped (a brief gap) instead of delaying everything after
-// it. The warning and the notice are never dropped.
+// it. The warning is never dropped.
 const LIVE_VOICE = new Set([FRAME_CALLER, FRAME_USER]);
 const MAX_BEHIND_SECONDS = 0.4;
 
@@ -22,11 +21,11 @@ export class FramePlayer {
   private warning = new Set<AudioBufferSourceNode>(); // warning audio scheduled and not yet finished
   bytes = { caller: 0, whisper: 0 };
   dropped = 0;
-  private speakingUntil = 0; // when the last scheduled notice or warning finishes
+  private speakingUntil = 0; // when the last scheduled warning finishes
 
   constructor(private ctx: AudioContext = new AudioContext({ latencyHint: "interactive" })) {}
 
-  /** True while a notice or warning is playing, plus a short tail for the speaker's echo to die away. */
+  /** True while a warning is playing, plus a short tail for the speaker's echo to die away. */
   isSpeaking(): boolean {
     return this.ctx.currentTime < this.speakingUntil + 0.4;
   }

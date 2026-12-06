@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
-from server.bridge import CALLER_AUDIO, NOTICE, USER_AUDIO, WHISPER
+from server.bridge import CALLER_AUDIO, USER_AUDIO, WHISPER
 from server.live_call import (
     LiveCallerLeg,
     caller_number,
@@ -92,7 +92,6 @@ async def test_whisper_reaches_the_user_only_and_the_caller_just_hears_a_hold(tm
     assert drain(leg.queue) == [{"type": "ended"}]
 
 
-NOTICE_PCM = b"\x33\x03" * 800
 
 
 async def test_nothing_reaches_the_guardian_until_protection_starts(tmp_path):
@@ -109,7 +108,6 @@ async def test_nothing_reaches_the_guardian_until_protection_starts(tmp_path):
 
 
 async def test_a_saved_contact_is_not_protected_until_the_user_asks(tmp_path):
-    (tmp_path / "notice_en.pcm").write_bytes(NOTICE_PCM)
     call, channel, leg, heard = await live(tmp_path, protect=False)
     drain(channel.queue)
     task = asyncio.create_task(protect_when_chosen(call, timeout=5))
@@ -123,8 +121,9 @@ async def test_a_saved_contact_is_not_protected_until_the_user_asks(tmp_path):
     await task
     to_user = drain(channel.queue)
     assert {"type": "protection", "state": "active"} in to_user
-    assert frames(to_user, NOTICE) == [NOTICE_PCM], "the user hears that protection is on"
-    assert frames(drain(leg.queue), NOTICE) == [], "the caller never does"
+    others = [i for i in to_user if isinstance(i, bytes) and i[0] != FRAME_TAGS[CALLER_AUDIO]]
+    assert not others, "no spoken announcement: the screen shows that protection is on"
+    assert drain(leg.queue) == [], "the caller hears nothing"
     await call.bridge.caller_audio(CALLER_PCM)
     assert heard == [CALLER_PCM]
 
@@ -247,7 +246,6 @@ def caller_id(caller, number: str = "+91 98765 43210") -> None:
 
 
 def test_the_users_phone_is_told_the_caller_id_and_chooses_protection_over_the_socket(tmp_path):
-    (tmp_path / "notice_en.pcm").write_bytes(NOTICE_PCM)
     app = create_app(InMemoryRepository(), fixtures_dir=tmp_path, auth_required=False)
     with TestClient(app) as client, client.websocket_connect("/ws/ui/s6?live=1&backend=scripted") as user:
         code = next_json(user)["code"]
@@ -260,7 +258,6 @@ def test_the_users_phone_is_told_the_caller_id_and_chooses_protection_over_the_s
             assert next_json(user) == {"type": "protection", "state": "not_protected"}
             user.send_json({"type": "protect", "on": True})
             assert next_json(user) == {"type": "protection", "state": "active"}
-            assert next_bytes(user) == bytes([FRAME_TAGS[NOTICE]]) + NOTICE_PCM
             caller.send_json({"type": "hangup"})
 
 

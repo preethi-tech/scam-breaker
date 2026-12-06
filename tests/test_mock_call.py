@@ -1,11 +1,11 @@
-"""Mock call streamer: audio fixtures, notice, routing, text fallback. Synthetic PCM, scripted backend, no cloud."""
+"""Mock call streamer: audio fixtures, routing, text fallback. Synthetic PCM, scripted backend, no cloud."""
 from pathlib import Path
 
 import pytest
 from conftest import scenario
 
 from server import metrics
-from server.bridge import CALLER_AUDIO, NOTICE, USER_AUDIO, WHISPER
+from server.bridge import CALLER_AUDIO, USER_AUDIO, WHISPER
 from server.mock_call_streamer import (
     FRAME_TAGS,
     TRAILING_SILENCE,
@@ -20,7 +20,6 @@ from server.repository import InMemoryRepository
 
 CALLER_PCM = b"\x11\x01" * 4000  # 0.25 s, recognisable byte pattern
 USER_PCM = b"\x22\x02" * 4000
-NOTICE_PCM = b"\x33\x03" * 800
 WHISPER_PCM = b"\x44\x04" * 2400  # 0.1 s at 24 kHz
 
 
@@ -29,8 +28,6 @@ def write_fixtures(root: Path, scn: dict, intervention_lang: str = "en") -> None
         path = turn_fixture(root, scn["id"], index, turn["speaker"])
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(CALLER_PCM if turn["speaker"] == "caller" else USER_PCM)
-    for lang in ("en", "hi"):
-        (root / f"notice_{lang}.pcm").write_bytes(NOTICE_PCM)
     (root / f"intervention_{intervention_lang}.pcm").write_bytes(WHISPER_PCM)
 
 
@@ -68,18 +65,18 @@ async def test_mock_call_runs_end_to_end_scripted(tmp_path):
     assert events(items, "started")[0]["input"] == "audio"
     per_turn = ("script_line", "risk", "cue", "assessment")
     kinds = [i["type"] for i in items if isinstance(i, dict) and i["type"] not in per_turn]
-    assert kinds == ["started", "notice", "warning", "intervention", "alert", "ended", "closed"]
+    assert kinds == ["started", "warning", "intervention", "alert", "ended", "closed"]
     assert call.tools.engine.score == 90
     assert b"".join(frames(items, WHISPER)) == WHISPER_PCM, "the recorded intervention is what the user hears"
 
 
-async def test_notice_plays_to_both_legs(tmp_path):
+async def test_the_call_starts_with_the_caller_not_a_spoken_announcement(tmp_path):
     scn = scenario("genuine_courier_otp")
     write_fixtures(tmp_path, scn)
-    call, items, _ = await run(scn, tmp_path)
-    assert b"".join(frames(items, NOTICE)) == NOTICE_PCM * 2  # English, then Hindi
-    assert call.caller_leg.received[NOTICE] == len(NOTICE_PCM) * 2
-    assert events(items, "notice")[0]["audio"] is True
+    _, items, _ = await run(scn, tmp_path)
+    first_audio = next(i for i in items if isinstance(i, bytes))
+    assert first_audio[0] == FRAME_TAGS[CALLER_AUDIO], "no 'protection is active' voice eats the first seconds"
+    assert not events(items, "notice")
 
 
 @pytest.fixture
@@ -126,7 +123,6 @@ async def test_text_injection_fallback_when_fixture_missing(tmp_path):
     scn = scenario("scam_customs_parcel")
     call, items, heard = await run(scn, tmp_path)  # empty folder
     assert events(items, "started")[0]["input"] == "text"
-    assert events(items, "notice")[0]["audio"] is False
     assert heard == [] and not frames(items, CALLER_AUDIO)
     assert call.tools.intervened, "the scripted guardian still escalates without audio"
     assert frames(items, WHISPER), "falls back to the chime when no recorded intervention exists"

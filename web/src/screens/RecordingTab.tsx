@@ -49,38 +49,40 @@ export function RecordingTab({ controls, backend, pace, summary }:
       setDecoding(false);
     }
   };
-  const play = () => {
-    if (choice.kind === "file") controls.startRecording(choice.recording, language, backend);
-    else controls.startScenario(choice.id, backend, pace);
+  // A test call starts the moment it is tapped (this is the click the browser needs to allow sound).
+  const playScenario = (id: string) => {
+    setChoice({ kind: "scenario", id });
+    controls.startScenario(id, backend, pace);
   };
 
   return (
     <div className="space-y-4">
       <div>
         <h1 className="text-3xl font-bold">Recordings</h1>
-        <p className="text-slate-400">Play a call as the caller. ScamBreaker listens exactly as it would on a real call.</p>
+        <p className="text-slate-400">Tap a test call to play it. ScamBreaker listens exactly as it would on a real call.</p>
       </div>
       {loadError && <Banner tone="red" title={loadError} />}
 
       <Card className="space-y-2">
         <h2 className="text-sm font-semibold uppercase tracking-wide text-slate-400">Test calls (synthetic voices)</h2>
         <ul className="space-y-2">
-          {listed.map((s) => {
-            const selected = choice.kind === "scenario" && choice.id === s.id;
-            return (
-              <li key={s.id}>
-                <button onClick={() => setChoice({ kind: "scenario", id: s.id })} aria-pressed={selected}
-                  className={`flex w-full items-center gap-3 rounded-2xl border px-3 py-3 text-left ${selected ? "border-sky-400 bg-sky-400/10" : "border-white/10"}`}>
-                  <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${s.label === "scam" ? "bg-red-500/20 text-red-300" : "bg-emerald-500/20 text-emerald-300"}`}>
-                    {s.label === "scam" ? "Scam" : "Genuine"}
-                  </span>
-                  <span className="flex-1">{s.note}</span>
-                  <span className="text-sm text-slate-400">{LANGUAGE_NAMES[s.language] ?? s.language}</span>
-                </button>
-              </li>
-            );
-          })}
+          {listed.map((s) => (
+            <li key={s.id}>
+              <button onClick={() => playScenario(s.id)} aria-label={`Play test call: ${s.note}`}
+                className="flex min-h-14 w-full items-center gap-3 rounded-2xl border border-white/10 px-3 py-3 text-left active:bg-white/10">
+                <span className={`rounded-full px-2 py-0.5 text-xs font-bold ${s.label === "scam" ? "bg-red-500/20 text-red-300" : "bg-emerald-500/20 text-emerald-300"}`}>
+                  {s.label === "scam" ? "Scam" : "Genuine"}
+                </span>
+                <span className="flex-1">{s.note}</span>
+                <span className="text-sm text-slate-400">{LANGUAGE_NAMES[s.language] ?? s.language}</span>
+                <Icon name="play" className="h-5 w-5 text-sky-300" />
+              </button>
+            </li>
+          ))}
         </ul>
+        <p className="text-xs text-slate-500">
+          Warning language follows the call: {LANGUAGES.map((l) => l.label).join(", ")}; Hinglish calls get Hindi.
+        </p>
         {scenarios.length > FEATURED.length && (
           <button className="min-h-11 w-full text-sky-300" onClick={() => setShowAll(!showAll)}>
             {showAll ? "Show fewer" : `Show all ${scenarios.length}`}
@@ -107,14 +109,10 @@ export function RecordingTab({ controls, backend, pace, summary }:
         {choice.kind === "file" && <LanguagePicker value={language} onChange={setLanguage} />}
       </Card>
 
-      <Button tone="primary" className="w-full" onClick={play}>
-        <span className="inline-flex items-center gap-2"><Icon name="play" className="h-5 w-5" />
-          Play {choice.kind === "file" ? "my recording" : "test call"}</span>
-      </Button>
-      {choice.kind === "scenario" && (
-        <p className="text-center text-xs text-slate-500">
-          Warning language follows the call: {LANGUAGES.map((l) => l.label).join(", ")}; Hinglish calls get Hindi.
-        </p>
+      {choice.kind === "file" && (
+        <Button tone="primary" className="w-full" onClick={() => controls.startRecording(choice.recording, language, backend)}>
+          <span className="inline-flex items-center gap-2"><Icon name="play" className="h-5 w-5" />Play my recording</span>
+        </Button>
       )}
     </div>
   );

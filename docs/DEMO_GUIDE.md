@@ -42,7 +42,7 @@ through the speaker.
    example "Rohan", with Phone B's demo number, ticking **Saved more than a week ago**.
 2. Start a protected call. On Phone B, type that number as caller ID and join.
 3. Phone A says **Not listening: Rohan is a saved contact**. Nothing from this call reaches Gemini.
-4. Tap **Protect this call**: Phone A hears the notice and ScamBreaker starts listening.
+4. Tap **Protect this call**: the card on Phone A gives way to the risk meter and ScamBreaker starts listening, silently.
 
 Untick "Saved more than a week ago" and the same number is protected from the start: scammers ask victims to save
 their number. Join with no number, or any other number, and the call is protected as an unknown caller.

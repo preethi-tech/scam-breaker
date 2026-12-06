@@ -32,7 +32,6 @@ export type Verdict = "NORMAL" | "UNCLEAR" | "LIKELY_SCAM" | "SCAM";
 export type UiEvent =
   | { type: "room"; code: string }
   | { type: "started"; session_id: string; scenario_id: string; backend: string; language: string; turns: number; input: InputMode }
-  | { type: "notice"; text: string; audio: boolean }
   | { type: "script_line"; n: number; of: number; speaker: "caller" | "user"; text: string }
   | { type: "risk"; score: number; level: RiskLevel; cues: string[]; cooldown: boolean }
   | { type: "cue"; cue_type: string; confidence: number }
@@ -50,7 +49,6 @@ export type UiEvent =
 // First byte of every binary frame; the rest is 16-bit little-endian mono PCM.
 export const FRAME_CALLER = 1; // 16 kHz caller audio
 export const FRAME_WHISPER = 2; // 24 kHz model audio, user only
-export const FRAME_NOTICE = 3; // 16 kHz "protection is active" notice
 export const FRAME_USER = 4; // 16 kHz protected user's voice, sent to the caller's device in a live call
 export const FRAME_NUDGE = 5; // 24 kHz "call them back on their saved number first", user only, no hold
 

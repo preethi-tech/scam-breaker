@@ -33,7 +33,6 @@ def is_voiced(pcm: bytes) -> bool:
 CALLER_AUDIO = "caller_audio"  # 16 kHz caller speech, played to the user
 USER_AUDIO = "user_audio"  # 16 kHz user speech, played to the caller
 WHISPER = "whisper"  # 24 kHz model audio, user leg only
-NOTICE = "notice"  # "AI scam protection is active", played to the user (and to a mock caller leg)
 NUDGE = "nudge"  # 24 kHz recorded "call them back on their saved number first", user leg only
 NUDGE_RATE_BYTES = 48_000  # bytes per second of 24 kHz 16-bit mono
 ECHO_TAIL = 0.5  # seconds after ScamBreaker stops playing during which the user's microphone may still carry it
@@ -111,11 +110,6 @@ class Bridge:
         self._voice_heard = False
         self._last_voiced_at: float | None = None
         self.sentence_end: float | None = None  # arrival of the last voiced chunk of the latest finished sentence
-
-    async def play_notice(self, pcm: bytes, to_caller: bool = True) -> None:
-        if to_caller:
-            await self._caller.write(NOTICE, pcm)
-        await self._user.write(NOTICE, pcm)
 
     async def caller_audio(self, pcm: bytes) -> None:
         if not self._audio_seen:
