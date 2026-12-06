@@ -51,6 +51,11 @@ never audio and never words, and those labels delete themselves after 7 days.
 - **The bank alert** carries the session id, the sign types and the kind of scam. Nothing about you or the call.
 - **The 1930 report draft** is made when you open it, from your profile and the sign types and times. It is not
   stored.
+- **The report agent** is a second Gemini model (text only) that writes the summary line in that draft and a
+  message you can send to family, in your language. It runs only when you open the Report screen, never during a
+  call, and it is given three things: the kind of scam, the sign types, and the language. It is not given audio,
+  words from the call, your name or your phone number (the draft fills those in on the server). If it is slow or
+  fails, you get the plain draft. Its output is shown to you and not stored.
 - **Logs** hold session ids, sign types, decisions and error class names. Any long string from the model libraries
   is replaced with `<redacted>` before it is written.
 - **Timing figures** (how long each step took) are kept in memory during the call and cleared when it ends.

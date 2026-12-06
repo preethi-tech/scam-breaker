@@ -16,6 +16,8 @@ class Settings:
     project: str = field(default_factory=lambda: os.getenv("GOOGLE_CLOUD_PROJECT", ""))
     location: str = field(default_factory=lambda: os.getenv("GOOGLE_CLOUD_LOCATION", "asia-south1"))
     live_model: str = field(default_factory=lambda: os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live"))
+    # The post-call report agent (text only, never on the live call path).
+    report_model: str = field(default_factory=lambda: os.getenv("GEMINI_REPORT_MODEL", "gemini-3.5-flash"))
     guardian_backend: str = field(default_factory=lambda: os.getenv("GUARDIAN_BACKEND", "scripted"))
     repository: str = field(default_factory=lambda: os.getenv("REPOSITORY", "memory"))
     retention_days: int = field(default_factory=lambda: int(os.getenv("RETENTION_DAYS", "7")))

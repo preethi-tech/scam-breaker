@@ -56,6 +56,7 @@ from server.mock_call_streamer import (
     run_scenario,
     start_call,
 )
+from server.report_agent import Narrator, narrate
 from server.repository import Repository, create_repository
 from server.scenarios import SCENARIOS, scenario_summary
 
@@ -137,8 +138,10 @@ def create_app(
     auth_required: bool | None = None,
     verify_token: TokenVerifier = verify_firebase_token,
     warm_guardian: bool = False,
+    narrator: Narrator | None = None,
 ) -> FastAPI:
-    """warm_guardian: build the Gemini clients at startup so the first live call does not stall (production)."""
+    """warm_guardian: build the Gemini clients at startup so the first live call does not stall (production).
+    narrator: the post-call report agent, asked only when the Report screen opens; None leaves the template report."""
     repo = repo or create_repository()
     require_auth = settings.auth_required if auth_required is None else auth_required
     channels: dict[str, tuple[UiChannel, str]] = {}  # session id -> (channel, owner uid)
@@ -257,8 +260,14 @@ def create_app(
 
     @app.get("/api/report/{session_id}")
     async def get_report(session_id: str, user: User) -> dict[str, str]:
+        """The 1930 draft, and when the report agent is on, a summary in it and a message for family."""
         call = owned_call(session_id, user)
-        return {"session_id": session_id, "report": await call.tools.draft_report()}
+        narration = await narrator(*call.tools.labels(), call.tools.language) if narrator else None
+        return {
+            "session_id": session_id,
+            "report": await call.tools.draft_report(narration.complaint_summary if narration else None),
+            "family_message": narration.family_message if narration else "",
+        }
 
     @app.websocket("/ws/ui/{session_id}")
     async def ws_ui(
@@ -468,4 +477,4 @@ def create_app(
     return app
 
 
-app = create_app(warm_guardian=True)
+app = create_app(warm_guardian=True, narrator=narrate)

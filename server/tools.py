@@ -61,7 +61,8 @@ def family_summary(cue_types: list[str], scenario: str | None = None) -> str:
 
 
 def format_report(
-    session_id: str, profile: dict[str, str], cue_logs: list[dict[str, Any]], scenario: str | None = None
+    session_id: str, profile: dict[str, str], cue_logs: list[dict[str, Any]], scenario: str | None = None,
+    summary: str | None = None,
 ) -> str:
     first_seen: dict[str, datetime] = {}
     for doc in cue_logs:
@@ -78,6 +79,7 @@ def format_report(
         "Caller's number: [the number that called you]",
         f"Type of fraud (as assessed during the call): {scam_kind(scenario)}",
         "",
+        *([f"Summary: {summary}", ""] if summary else []),
         "Warning signs detected during the call:",
         *(signs or ["- [none recorded]"]),
         "",
@@ -234,10 +236,14 @@ class SessionTools:
                          "scenario": self.scenario})
         log.info("bank_alert session=%s", self.session_id)
 
-    async def draft_report(self) -> str:
+    async def draft_report(self, summary: str | None = None) -> str:
         profile = await self.repo.get_profile(self.user_id)
         cue_logs = await self.repo.session_cue_logs(self.session_id)
-        return format_report(self.session_id, profile, cue_logs, self.scenario)
+        return format_report(self.session_id, profile, cue_logs, self.scenario, summary)
+
+    def labels(self) -> tuple[str | None, list[str]]:
+        """All the report agent is ever given: the kind of scam and the tactic types. No words from the call."""
+        return self.scenario, self._cue_types_in_order()
 
     async def user_stop(self) -> None:
         """'Stop' or 'Not a Scam': assessment and evidence cleared, cooldown, gate closed, call off hold."""

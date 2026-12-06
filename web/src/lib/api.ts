@@ -59,6 +59,6 @@ export const api = {
   contacts: () => request<Contact[]>("/api/trusted-contacts"),
   addContact: (c: Contact) => request<Contact>("/api/trusted-contacts", send("POST", c)),
   deleteEverything: () => request<Record<string, number>>("/api/me/data", { method: "DELETE" }),
-  report: (sessionId: string) => request<{ report: string }>(`/api/report/${sessionId}`),
+  report: (sessionId: string) => request<{ report: string; family_message: string }>(`/api/report/${sessionId}`),
   alert: (id: string) => request<StoredAlert>(`/api/alerts/${id}`),
 };
