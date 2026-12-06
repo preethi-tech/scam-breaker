@@ -5,6 +5,7 @@ import { initialState, reducer, type TestMode } from "./callState";
 import type { UiEvent } from "./events";
 import { RecordingStreamer, type Recording } from "./file";
 import { MicStreamer } from "./mic";
+import { loadSettings, screen } from "./protection";
 import { getToken } from "../firebase";
 
 export type Backend = "scripted" | "gemini";
@@ -65,6 +66,13 @@ export function useCall() {
   useEffect(() => teardown, [teardown]);
 
   const onEvent = useCallback((event: UiEvent) => {
+    if (event.type === "incoming") {
+      // Decided here, from contacts kept on this phone; the server learns only protect or not.
+      const { mode, contacts } = loadSettings();
+      const screening = screen(event.number, mode, contacts, Date.now());
+      dispatchRaw({ type: "screened", screening });
+      ui.current?.send(JSON.stringify({ type: "protect", on: screening.protect }));
+    }
     if (event.type === "risk" && event.cooldown && event.score === 0) player.current?.stopWarning(); // stopped
     dispatchRaw({ ...event, at: Date.now() });
     if (event.type === "warning") navigator.vibrate?.(200);
@@ -181,6 +189,12 @@ export function useCall() {
     if (ui.current?.readyState === WebSocket.OPEN) ui.current.send(JSON.stringify({ type }));
   }, []);
 
+  /** "Protect this call": ScamBreaker starts listening to a call it was not protecting. */
+  const protect = useCallback(() => {
+    dispatchRaw({ type: "protection", state: "starting" });
+    if (ui.current?.readyState === WebSocket.OPEN) ui.current.send(JSON.stringify({ type: "protect", on: true }));
+  }, []);
+
   const setMuted = useCallback((value: boolean) => {
     mutedRef.current = value;
     setMutedState(value);
@@ -191,7 +205,7 @@ export function useCall() {
     dispatchRaw({ type: "reset" });
   }, [teardown]);
 
-  return { state, muted, level, position, startScenario, startRecording, startLive, startMic, send, setMuted, reset };
+  return { state, muted, level, position, startScenario, startRecording, startLive, startMic, send, protect, setMuted, reset };
 }
 
 export type CallControls = ReturnType<typeof useCall>;

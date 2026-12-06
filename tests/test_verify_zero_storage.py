@@ -28,7 +28,12 @@ def test_audio_canaries_are_found_raw_hex_or_base64_at_any_alignment():
     assert found(needles, c.audio.hex().encode()) == ["audio"]
 
 
+def test_the_caller_number_canary_is_found_as_typed_into_a_log():
+    c = Canaries()
+    assert found(c.needles(), f"incoming call from +91 {c.number}".encode()) == ["number"]
+
+
 def test_nothing_is_found_in_clean_data_and_each_run_has_new_canaries():
     a, b = Canaries(), Canaries()
-    assert a.english != b.english and a.audio != b.audio
+    assert a.english != b.english and a.audio != b.audio and a.number != b.number
     assert found(a.needles(), b.english.encode() + b.audio + bytes(1000)) == []

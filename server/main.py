@@ -3,14 +3,15 @@
 WebSockets (sign-in token as ?token=..., because browsers cannot set headers on a WebSocket)
   /ws/ui/{session_id}               events (JSON) and audio (binary: tag byte + PCM) to the app;
                                     receives {type: stop | not_a_scam | hangup}. With ?live=1 it also opens a
-                                    live room (event {type: room, code}) and receives the user's mic as PCM.
+                                    live room (event {type: room, code}) and receives the user's mic as PCM;
+                                    it gets {type: incoming, number} and answers {type: protect, on}.
                                     With ?solo=mic|file it starts a one-device test at once: the PCM it
                                     receives (live mic or a decoded recording) is treated as the caller.
   /ws/mock-call/{scenario_id}       starts a mock call and runs it to the end; query: session_id, backend,
                                     pace, show_script, realtime
-  /ws/live-caller/{code}            the caller's device in a live two-device call: sends mic PCM, {type: ready}
-                                    (its speaker works, so the notice may play) and {type: hangup}; receives the
-                                    user's voice, the notice and hold/resume/end
+  /ws/live-caller/{code}            the caller's device in a live two-device call: sends {type: caller_id, number}
+                                    first (the demo's caller ID), then mic PCM and {type: hangup}; receives the
+                                    user's voice and hold/resume/end
 REST (Authorization: Bearer <Firebase ID token>)
   /healthz /api/scenarios /api/me/summary /api/me/profile /api/me/data /api/trusted-contacts /api/alerts/{id}
   /api/report/{session_id} /mock-bank/alerts
@@ -37,9 +38,11 @@ from server.bridge import WHISPER
 from server.config import settings
 from server.guardian_agent import INTERVENTION_LANGUAGE, warm_up
 from server.live_call import (
+    CALLER_ID_TIMEOUT,
     SOLO_SOURCES,
     LiveCallerLeg,
-    notice_when_ready,
+    caller_number,
+    protect_when_chosen,
     start_live_call,
     start_solo_call,
     watch_live_call,
@@ -94,6 +97,14 @@ def device_delay_ms(message: dict[str, Any]) -> int | None:
     if isinstance(value, int | float) and not isinstance(value, bool) and 0 <= value <= MAX_DEVICE_DELAY_MS:
         return round(value)
     return None
+
+
+def protect_choice(message: dict[str, Any]) -> bool:
+    """The user's phone's answer in a {type: protect, on} message. Anything but an explicit false means protect."""
+    try:
+        return json.loads(message.get("text") or "{}").get("on") is not False
+    except (ValueError, AttributeError):
+        return True
 
 
 async def verify_firebase_token(token: str) -> str:
@@ -316,6 +327,9 @@ def create_app(
                     if (delay := device_delay_ms(message)) is not None:
                         metrics.note(session_id, "device_ms", delay)
                     continue
+                if kind == "protect":
+                    call.choices.put_nowait(protect_choice(message))
+                    continue
                 if pcm is not None and solo_call is not None:
                     await call.bridge.caller_audio(pcm)  # one-device test: this audio plays the caller
                 elif pcm is not None:
@@ -358,9 +372,17 @@ def create_app(
             return
         session_id, language, backend = room
         channel, owner = entry
+        number = None  # the caller ID, in memory only: passed to the user's phone, never stored or logged
+        with contextlib.suppress(TimeoutError):
+            first = await asyncio.wait_for(ws.receive(), CALLER_ID_TIMEOUT)
+            if first["type"] == "websocket.disconnect":
+                return
+            number = caller_number(first.get("text"))
         leg = LiveCallerLeg()
         try:
-            call = await start_live_call(session_id, language, backend, owner, repo, channel, leg, fixtures_dir)
+            call = await start_live_call(
+                session_id, language, backend, owner, repo, channel, leg, fixtures_dir, number
+            )
         except Exception as exc:  # the class name only, as everywhere else
             log.error("live call start failed session=%s error=%s", session_id, type(exc).__name__)
             message = f"the guardian could not start ({type(exc).__name__})"
@@ -378,20 +400,16 @@ def create_app(
                 else:
                     await ws.send_json(item)
 
-        ready = asyncio.Event()
-
         async def listen() -> None:
             while (message := await ws.receive())["type"] != "websocket.disconnect":
                 pcm, kind = client_message(message)
                 if pcm is not None:
-                    await call.bridge.caller_audio(pcm)  # to the guardian, and to the user unless on hold
-                elif kind == "ready":
-                    ready.set()
+                    await call.bridge.caller_audio(pcm)  # to the guardian if protected; to the user unless on hold
                 elif kind == "hangup":
                     return
 
         sender = asyncio.create_task(pump())
-        notice = asyncio.create_task(notice_when_ready(call, ready))
+        protection = asyncio.create_task(protect_when_chosen(call))
         enders = [asyncio.create_task(listen()), asyncio.create_task(watch_live_call(call))]
         try:
             done, _ = await asyncio.wait([sender, *enders], return_when=asyncio.FIRST_COMPLETED)
@@ -401,11 +419,11 @@ def create_app(
         finally:
             await finish_call(call)
             leg.close()  # after finish_call, so the caller's screen still gets "ended"
-            for task in [notice, *enders]:
+            for task in [protection, *enders]:
                 task.cancel()
             with contextlib.suppress(Exception):
                 await asyncio.wait_for(sender, 2.0)
-            await asyncio.gather(notice, *enders, return_exceptions=True)
+            await asyncio.gather(protection, *enders, return_exceptions=True)
             with contextlib.suppress(Exception):
                 await ws.close()
 

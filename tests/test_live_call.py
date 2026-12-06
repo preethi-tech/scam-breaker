@@ -9,10 +9,12 @@ from starlette.websockets import WebSocketDisconnect
 from server.bridge import CALLER_AUDIO, NOTICE, USER_AUDIO, WHISPER
 from server.live_call import (
     LiveCallerLeg,
+    caller_number,
     caller_view,
-    notice_when_ready,
+    protect_when_chosen,
     reconnect,
     start_live_call,
+    start_protection,
     start_solo_call,
     watch_live_call,
 )
@@ -38,9 +40,13 @@ def frames(items: list, kind: str) -> list[bytes]:
     return [i[1:] for i in items if isinstance(i, bytes) and i[0] == FRAME_TAGS[kind]]
 
 
-async def live(tmp_path):
+async def live(tmp_path, protect: bool = True, number: str | None = None):
     channel, leg = UiChannel(), LiveCallerLeg()
-    call = await start_live_call("live1", "en", "scripted", "u1", InMemoryRepository(), channel, leg, tmp_path)
+    call = await start_live_call(
+        "live1", "en", "scripted", "u1", InMemoryRepository(), channel, leg, tmp_path, number
+    )
+    if protect:
+        await start_protection(call)
     heard: list[bytes] = []
     original = call.guardian.send_caller_audio
 
@@ -86,27 +92,64 @@ async def test_whisper_reaches_the_user_only_and_the_caller_just_hears_a_hold(tm
 NOTICE_PCM = b"\x33\x03" * 800
 
 
-async def test_notice_waits_for_the_caller_device_to_be_ready(tmp_path):
+async def test_nothing_reaches_the_guardian_until_protection_starts(tmp_path):
+    call, channel, leg, heard = await live(tmp_path, protect=False, number="+919876543210")
+    await call.bridge.caller_audio(CALLER_PCM)
+    to_user = drain(channel.queue)
+    assert heard == [], "no caller audio reaches the guardian before the phone says protect"
+    assert frames(to_user, CALLER_AUDIO) == [CALLER_PCM], "the call itself goes on"
+    assert {"type": "incoming", "number": "+919876543210"} in to_user, "the user's phone is told who is calling"
+    assert drain(leg.queue) == [], "the caller is told nothing"
+    await start_protection(call)
+    await call.bridge.caller_audio(CALLER_PCM)
+    assert heard == [CALLER_PCM]
+
+
+async def test_a_saved_contact_is_not_protected_until_the_user_asks(tmp_path):
     (tmp_path / "notice_en.pcm").write_bytes(NOTICE_PCM)
-    call, channel, leg, _ = await live(tmp_path)
-    drain(channel.queue), drain(leg.queue)
-    ready = asyncio.Event()
-    task = asyncio.create_task(notice_when_ready(call, ready, timeout=5))
+    call, channel, leg, heard = await live(tmp_path, protect=False)
+    drain(channel.queue)
+    task = asyncio.create_task(protect_when_chosen(call, timeout=5))
+    call.choices.put_nowait(False)  # the phone found the number in its contacts
     await asyncio.sleep(0.05)
-    assert drain(channel.queue) == [], "nothing plays while the caller's phone is still asking for the microphone"
-    ready.set()
+    assert drain(channel.queue) == [{"type": "protection", "state": "not_protected"}]
+    await call.bridge.caller_audio(CALLER_PCM)
+    assert heard == [], "a saved contact's call is not listened to"
+
+    call.choices.put_nowait(True)  # the user taps "Protect this call"
     await task
-    assert frames(drain(leg.queue), NOTICE) == [], "the caller never hears the notice"
-    assert frames(drain(channel.queue), NOTICE) == [NOTICE_PCM], "only the protected user does"
+    to_user = drain(channel.queue)
+    assert {"type": "protection", "state": "active"} in to_user
+    assert frames(to_user, NOTICE) == [NOTICE_PCM], "the user hears that protection is on"
+    assert frames(drain(leg.queue), NOTICE) == [], "the caller never does"
+    await call.bridge.caller_audio(CALLER_PCM)
+    assert heard == [CALLER_PCM]
 
 
-async def test_notice_still_plays_if_the_page_never_reports_ready(tmp_path):
-    (tmp_path / "notice_en.pcm").write_bytes(NOTICE_PCM)
-    call, channel, leg, _ = await live(tmp_path)
-    drain(channel.queue), drain(leg.queue)
-    await notice_when_ready(call, asyncio.Event(), timeout=0.05)
-    assert frames(drain(leg.queue), NOTICE) == []
-    assert frames(drain(channel.queue), NOTICE) == [NOTICE_PCM]
+async def test_an_unknown_number_is_protected_and_so_is_a_call_the_phone_never_answers_for(tmp_path):
+    for answer in (True, None):
+        call, channel, _, _ = await live(tmp_path, protect=False)
+        if answer is not None:
+            call.choices.put_nowait(answer)
+        await protect_when_chosen(call, timeout=0.05)
+        assert call.listening
+        assert {"type": "protection", "state": "active"} in drain(channel.queue)
+
+
+async def test_a_call_never_protected_ends_as_not_protected(tmp_path):
+    call, channel, _, _ = await live(tmp_path, protect=False)
+    await finish_call(call)
+    ended = next(e for e in drain(channel.queue) if isinstance(e, dict) and e["type"] == "ended")
+    assert ended["outcome"] == "not_protected"
+
+
+def test_caller_id_is_read_from_the_first_message_and_anything_else_is_unknown():
+    cid = lambda number: json.dumps({"type": "caller_id", "number": number})  # noqa: E731
+    assert caller_number(cid("+91 98765-43210")) == "+919876543210"
+    assert caller_number(cid("(044) 2345 6789")) == "04423456789"
+    for bad in (cid("12345"), cid("call me"), cid(9876543210), cid("+91" + "9" * 20), '{"type": "ready"}', "[1]", "x",
+                None):
+        assert caller_number(bad) is None, bad
 
 
 def test_caller_view_hides_everything_but_hold_resume_and_end():
@@ -118,6 +161,7 @@ def test_caller_view_hides_everything_but_hold_resume_and_end():
         {"type": "alert", "alert_id": "a", "summary": "s", "cue_types": [], "contacts": []},
         {"type": "started", "input": "mic"},
         {"type": "protection", "state": "paused"},
+        {"type": "incoming", "number": "+919876543210"},
     ]
     assert all(caller_view(e) is None for e in hidden)
 
@@ -151,6 +195,7 @@ def protection(items: list) -> list[str]:
 
 async def test_a_dead_guardian_pauses_protection_then_reconnects(tmp_path):
     call, channel, *_ = await live(tmp_path)
+    drain(channel.queue)  # protection started: "active" already sent
     call.guardian = FlakyGuardian(fails=1)  # type: ignore[assignment]
     assert await reconnect(call, waits=(0, 0, 0))
     assert protection(drain(channel.queue)) == ["paused", "active"]
@@ -159,6 +204,7 @@ async def test_a_dead_guardian_pauses_protection_then_reconnects(tmp_path):
 
 async def test_protection_is_reported_off_when_reconnecting_keeps_failing(tmp_path):
     call, channel, *_ = await live(tmp_path)
+    drain(channel.queue)  # protection started: "active" already sent
     call.guardian = FlakyGuardian(fails=99)  # type: ignore[assignment]
     assert not await reconnect(call, waits=(0, 0, 0))
     assert protection(drain(channel.queue)) == ["paused", "off"]
@@ -167,6 +213,7 @@ async def test_protection_is_reported_off_when_reconnecting_keeps_failing(tmp_pa
 
 async def test_the_call_goes_on_while_protection_is_off(tmp_path):
     call, channel, *_ = await live(tmp_path)
+    drain(channel.queue)
     call.guardian.failed = "ConnectionClosedError"  # the scripted guardian cannot restart
     assert await watch_live_call(call, max_seconds=1.5) == "time_limit", "losing the guardian never ends the call"
     assert protection(drain(channel.queue)) == ["paused", "off"], "and the user is told once"
@@ -192,14 +239,24 @@ def next_bytes(ws) -> bytes:
             return message["bytes"]
 
 
-def test_the_ready_message_releases_the_notice_over_the_socket(tmp_path):
+def caller_id(caller, number: str = "+91 98765 43210") -> None:
+    caller.send_json({"type": "caller_id", "number": number})
+
+
+def test_the_users_phone_is_told_the_caller_id_and_chooses_protection_over_the_socket(tmp_path):
     (tmp_path / "notice_en.pcm").write_bytes(NOTICE_PCM)
     app = create_app(InMemoryRepository(), fixtures_dir=tmp_path, auth_required=False)
     with TestClient(app) as client, client.websocket_connect("/ws/ui/s6?live=1&backend=scripted") as user:
         code = next_json(user)["code"]
         with client.websocket_connect(f"/ws/live-caller/{code}") as caller:
-            next_json(caller)
-            caller.send_json({"type": "ready"})
+            caller_id(caller)
+            assert next_json(caller) == {"type": "connected", "language": "en"}
+            assert next_json(user)["type"] == "started"
+            assert next_json(user) == {"type": "incoming", "number": "+919876543210"}
+            user.send_json({"type": "protect", "on": False})
+            assert next_json(user) == {"type": "protection", "state": "not_protected"}
+            user.send_json({"type": "protect", "on": True})
+            assert next_json(user) == {"type": "protection", "state": "active"}
             assert next_bytes(user) == bytes([FRAME_TAGS[NOTICE]]) + NOTICE_PCM
             caller.send_json({"type": "hangup"})
 
@@ -209,6 +266,7 @@ def test_two_devices_talk_through_a_room(client):
         room = next_json(user)
         assert room["type"] == "room" and len(room["code"]) == 6 and room["code"].isdigit()
         with client.websocket_connect(f"/ws/live-caller/{room['code']}") as caller:
+            caller_id(caller)
             assert next_json(caller) == {"type": "connected", "language": "hi"}
             assert next_json(user)["type"] == "started"
             caller.send_bytes(CALLER_PCM)
@@ -228,6 +286,7 @@ def test_a_room_code_works_once_and_unknown_codes_are_refused(client):
     with client.websocket_connect("/ws/ui/s2?live=1&backend=scripted") as user:
         code = next_json(user)["code"]
         with client.websocket_connect(f"/ws/live-caller/{code}") as caller:
+            caller_id(caller)
             assert next_json(caller)["type"] == "connected"
             with client.websocket_connect(f"/ws/live-caller/{code}") as intruder:
                 assert next_json(intruder)["type"] == "error"
@@ -240,6 +299,7 @@ def test_the_user_hanging_up_ends_the_live_call(client):
     with client.websocket_connect("/ws/ui/s3?live=1&backend=scripted") as user:
         code = next_json(user)["code"]
         with client.websocket_connect(f"/ws/live-caller/{code}") as caller:
+            caller_id(caller)
             next_json(caller)
             user.send_json({"type": "hangup"})
             assert next_json(caller) == {"type": "ended"}

@@ -7,13 +7,14 @@ import { CallTab } from "./screens/CallTab";
 import { FamilyAlert } from "./screens/FamilyAlert";
 import { MicTab } from "./screens/MicTab";
 import { Privacy } from "./screens/Privacy";
+import { ProtectionSettingsScreen } from "./screens/ProtectionSettings";
 import { RecordingTab } from "./screens/RecordingTab";
 import { Report } from "./screens/Report";
 import { hasFirebaseConfig, initializeFirebase } from "./firebase";
 
 const JOIN_CODE = new URLSearchParams(window.location.search).get("join")?.replace(/\D/g, "").slice(0, 6) ?? "";
 const DEV_KEY = "scambreaker.developer";
-type SheetName = "menu" | "privacy" | "family" | "report" | "developer" | null;
+type SheetName = "menu" | "protection" | "privacy" | "family" | "report" | "developer" | null;
 
 export default function App() {
   const [tab, setTab] = useState<TestMode>("call");
@@ -82,6 +83,7 @@ export default function App() {
       {sheet === "menu" && (
         <Sheet title="Menu" onClose={() => setSheet(null)}>
           <div className="grid gap-2">
+            <Button onClick={() => setSheet("protection")}>Which calls are protected</Button>
             <Button onClick={() => setSheet("privacy")}>Privacy &amp; data</Button>
             <Button onClick={() => setSheet("family")} disabled={!state.alert}>Family alert (last call)</Button>
             <Button onClick={() => setSheet("report")} disabled={state.phase !== "ended"}>1930 report (last call)</Button>
@@ -93,6 +95,7 @@ export default function App() {
           </div>
         </Sheet>
       )}
+      {sheet === "protection" && <Sheet title="Which calls are protected" onClose={() => setSheet(null)}><ProtectionSettingsScreen /></Sheet>}
       {sheet === "privacy" && <Sheet title="Privacy & data" onClose={() => setSheet(null)}><Privacy refreshKey={state.phase} onDeleted={controls.reset} /></Sheet>}
       {sheet === "family" && <Sheet title="Family alert" onClose={() => setSheet(null)}><FamilyAlert state={state} /></Sheet>}
       {sheet === "report" && <Sheet title="1930 report draft" onClose={() => setSheet(null)}><Report state={state} /></Sheet>}

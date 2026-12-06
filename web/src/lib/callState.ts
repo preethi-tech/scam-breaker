@@ -8,6 +8,7 @@ import {
   type UiEvent,
   type Verdict,
 } from "./events";
+import type { Screening } from "./protection";
 
 /** Which tab started the test: the live two-device call, a recording, or the phone's own mic. */
 export type TestMode = "call" | "recording" | "mic";
@@ -47,6 +48,7 @@ export interface CallState {
   verdict: Verdict | null; // the guardian's latest judgement of the whole call
   scamKind: string | null; // the latest kind of scam it named, kept until the user stops the alert
   protection: Protection;
+  caller: Screening | null; // live call: who is calling and whether this phone chose to protect the call
   flags: Flag[];
   cooldown: boolean;
   warning: boolean;
@@ -77,6 +79,7 @@ export const initialState: CallState = {
   verdict: null,
   scamKind: null,
   protection: "active",
+  caller: null,
   flags: [],
   cooldown: false,
   warning: false,
@@ -94,6 +97,7 @@ export const initialState: CallState = {
 export type Action =
   | (UiEvent & { at?: number })
   | { type: "connecting"; mode: TestMode; sessionId: string; scenarioId: string; backend: string }
+  | { type: "screened"; screening: Screening }
   | { type: "reset" };
 
 function describe(e: UiEvent): string {
@@ -107,6 +111,7 @@ function describe(e: UiEvent): string {
     case "assessment": return `assessed ${e.verdict}, ${e.scenario}, ${e.stage} stage (${e.confidence})`;
     case "warning": return `silent warning at ${e.score}`;
     case "protection": return `protection ${e.state}`;
+    case "incoming": return `incoming call, ${e.number ? "with" : "without"} caller ID`;
     case "intervention": return `intervention ${e.state} (${e.language})`;
     case "alert": return `family alert sent; contacts: ${e.contacts.length}`;
     case "ended": return `ended: ${e.outcome}, max risk ${e.max_risk_score}, timing ${JSON.stringify(e.latency ?? {})}`;
@@ -122,6 +127,11 @@ function lastCallerLine(lines: ScriptLine[]): string | null {
 
 export function reducer(state: CallState, action: Action): CallState {
   if (action.type === "reset") return initialState;
+  if (action.type === "screened") {
+    const { screening } = action;
+    const protection = screening.protect ? "starting" : "not_protected";
+    return { ...state, caller: screening, protection, log: [...state.log, `screened: ${screening.reason}`] };
+  }
   if (action.type === "connecting") {
     const { mode, sessionId, scenarioId, backend } = action;
     return { ...initialState, phase: "connecting", mode, sessionId, scenarioId, backend };
@@ -166,6 +176,8 @@ export function reducer(state: CallState, action: Action): CallState {
       return { ...next, warning: true };
     case "protection":
       return { ...next, protection: action.state };
+    case "incoming":
+      return next; // the phone screens the number (useCall) and dispatches "screened"
     case "intervention":
       return { ...next, intervening: true, warning: false };
     case "alert":

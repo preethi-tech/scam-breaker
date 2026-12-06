@@ -6,10 +6,17 @@ scammer) joins with it from another device. Each side streams its microphone as 
 - User audio goes through `Bridge.user_audio`: to the caller only, never to the guardian.
 - The whisper reaches only the user. The caller's screen learns only that the call is on hold.
 Nothing is recorded: audio passes through in memory, as in a mock call.
+
+Who is protected is decided on the protected user's phone, which holds the contacts: by default unknown numbers
+are protected and saved contacts are not. The caller's number (typed on the caller's demo screen, standing in for
+caller ID) is passed to that phone in memory, never stored or logged, and the phone answers protect or not. Until
+it says protect, no caller audio reaches the guardian, and the user can switch protection on at any time.
 """
 import asyncio
 import contextlib
+import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -33,7 +40,9 @@ SOLO_SOURCES = {"mic": "solo_mic", "file": "file"}  # ?solo=... -> the "input" r
 LIVE_MAX_SECONDS = 600.0  # cost guard: Gemini Live bills by the minute, so a forgotten call ends itself
 TICK_SECONDS = 1.0
 RECONNECT_WAITS = (1.0, 2.0, 4.0)  # seconds before each attempt to reopen a dead guardian stream
-READY_TIMEOUT = 8.0
+CALLER_ID_TIMEOUT = 3.0  # the caller's page sends its number first; without one the call is from an unknown number
+CHOICE_TIMEOUT = 5.0  # the user's phone answers at once; if it does not, protect, as for an unknown number
+PHONE_NUMBER = re.compile(r"\+?\d{6,15}")
 
 
 class LiveCallerLeg:
@@ -52,6 +61,19 @@ class LiveCallerLeg:
 
     def close(self) -> None:
         self.queue.put_nowait(None)
+
+
+def caller_number(text: str | None) -> str | None:
+    """The caller ID from the caller's first message, {type: caller_id, number}, as +digits or digits; else None."""
+    try:
+        message = json.loads(text or "{}")
+        number = message.get("number") if message.get("type") == "caller_id" else None
+    except (ValueError, AttributeError):
+        return None
+    if not isinstance(number, str):
+        return None
+    number = re.sub(r"[\s\-().]", "", number)
+    return number if PHONE_NUMBER.fullmatch(number) else None
 
 
 def caller_view(event: dict[str, Any]) -> dict[str, Any] | None:
@@ -75,10 +97,16 @@ async def start_live_call(
     channel: UiChannel,
     caller_leg: LiveCallerLeg,
     fixtures_dir: Path = FIXTURES_DIR,
+    number: str | None = None,
 ) -> ActiveCall:
-    """fixtures_dir supplies the recorded notice (and the scripted whisper used by offline tests)."""
+    """Starts the call with nobody listening, and tells the user's phone who is calling so it can choose.
+
+    fixtures_dir supplies the recorded notice (and the scripted whisper used by offline tests).
+    """
     scenario = {"id": "live", "language": language, "turns": []}
-    call = await build_call(session_id, scenario, backend_name, user_id, repo, channel, caller_leg, fixtures_dir)
+    call = await build_call(
+        session_id, scenario, backend_name, user_id, repo, channel, caller_leg, fixtures_dir, listen=False
+    )
 
     async def mirror(event: dict[str, Any]) -> None:
         if (shown := caller_view(event)) is not None:
@@ -86,6 +114,7 @@ async def start_live_call(
 
     channel.listeners.append(mirror)
     await announce(call, "mic")
+    await channel.event({"type": "incoming", "number": number})  # to the user's phone only: caller_view drops it
     return call
 
 
@@ -114,14 +143,38 @@ async def start_solo_call(
     return call
 
 
-async def notice_when_ready(call: ActiveCall, ready: asyncio.Event, timeout: float = READY_TIMEOUT) -> None:
-    """Play 'AI protection is on' to the protected user only, once the caller has joined and their device is ready.
+async def protect_when_chosen(call: ActiveCall, timeout: float = CHOICE_TIMEOUT) -> None:
+    """Wait for the user's phone to choose. Not protected (a saved contact): say so, and wait for the user to ask
+    for protection, which they can do at any time in the call. No answer at all: protect."""
+    try:
+        protect = await asyncio.wait_for(call.choices.get(), timeout)
+    except TimeoutError:
+        protect = True
+    if not protect:
+        await call.channel.event({"type": "protection", "state": "not_protected"})
+        while not await call.choices.get():
+            pass
+    await start_protection(call)
 
-    The caller must not hear it: the protection is silent to them. The timeout covers a page that never reports ready.
-    """
-    with contextlib.suppress(TimeoutError):
-        await asyncio.wait_for(ready.wait(), timeout)
+
+async def start_protection(call: ActiveCall) -> bool:
+    """Start the guardian and plug it into the bridge; from here on it hears the caller. Then play 'AI protection
+    is on' to the protected user only: the caller must not hear it, so a scammer is not warned off."""
+    if call.listening or call.finished:
+        return call.listening
+    try:
+        await call.guardian.start()
+    except Exception as exc:  # the class name only, as everywhere else
+        log.error("guardian start failed session=%s error=%s", call.session_id, type(exc).__name__)
+        await call.channel.event({"type": "protection", "state": "off"})
+        return False
+    call.bridge.guardian = call.guardian
+    call.listening = True
+    call.tools.outcome = "clear"
+    log.info("protection on session=%s", call.session_id)
+    await call.channel.event({"type": "protection", "state": "active"})
     await play_notice(call, to_caller=False)
+    return True
 
 
 async def watch_live_call(call: ActiveCall, max_seconds: float = LIVE_MAX_SECONDS) -> str:
@@ -134,7 +187,7 @@ async def watch_live_call(call: ActiveCall, max_seconds: float = LIVE_MAX_SECOND
             await asyncio.wait_for(call.hangup_requested.wait(), TICK_SECONDS)
             return "hangup"
         waited += TICK_SECONDS
-        if not protection_off and getattr(call.guardian, "failed", None):
+        if call.listening and not protection_off and getattr(call.guardian, "failed", None):
             protection_off = not await reconnect(call)
     return "time_limit"
 

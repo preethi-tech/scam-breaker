@@ -107,6 +107,8 @@ class ActiveCall:
     fixtures_dir: Path
     hangup_requested: asyncio.Event = field(default_factory=asyncio.Event)
     finished: bool = False
+    listening: bool = True  # False until protection starts: no caller audio reaches the guardian before then
+    choices: asyncio.Queue[bool] = field(default_factory=asyncio.Queue)  # the user's phone: protect this call?
 
 
 def has_audio(fixtures_dir: Path, scenario: dict[str, Any]) -> bool:
@@ -137,8 +139,13 @@ async def build_call(
     caller_leg: CountingLeg,
     fixtures_dir: Path,
     user_leg: UiLeg | None = None,
+    listen: bool = True,
 ) -> ActiveCall:
-    """Wire bridge, tools and guardian for one call, record the session and start the guardian."""
+    """Wire bridge, tools and guardian for one call, record the session and start the guardian.
+
+    listen=False leaves the guardian unstarted and unplugged from the bridge, so the call runs without anyone
+    listening until `start_protection` (in live_call) is called.
+    """
     bridge = Bridge(session_id, caller_leg, user_leg or UiLeg(channel))
     tools = SessionTools(session_id, user_id, scenario["language"], repo, channel.event, bridge, send_alert)
     whisper = read_fixture(fixtures_dir / f"intervention_{INTERVENTION_LANGUAGE[scenario['language']]}.pcm")
@@ -150,11 +157,16 @@ async def build_call(
         scenario=scenario,
         whisper_pcm=whisper,
     )
-    bridge.guardian = guardian
     tools.intervene = guardian.send_intervene
     await repo.start_session(session_id, user_id)
-    await guardian.start()
-    return ActiveCall(session_id, scenario, backend_name, channel, bridge, tools, guardian, caller_leg, fixtures_dir)
+    if listen:
+        bridge.guardian = guardian
+        await guardian.start()
+    else:
+        tools.outcome = "not_protected"
+    return ActiveCall(
+        session_id, scenario, backend_name, channel, bridge, tools, guardian, caller_leg, fixtures_dir, listening=listen
+    )
 
 
 async def announce(call: ActiveCall, input_mode: str) -> None:

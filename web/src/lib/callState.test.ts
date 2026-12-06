@@ -112,3 +112,20 @@ describe("flagged moments", () => {
     expect(state.flags[0].line).toBeNull();
   });
 });
+
+describe("protection choice on a live call", () => {
+  it("shows a saved contact as not protected, then starting and active once the user asks", () => {
+    const screened = run([
+      { type: "incoming", number: "+919876543210" },
+      { type: "screened", screening: { number: "+919876543210", name: "Rohan", protect: false, reason: "saved_contact" } },
+    ]);
+    expect([screened.protection, screened.caller?.name]).toEqual(["not_protected", "Rohan"]);
+    const asked = run([{ type: "protection", state: "starting" }, { type: "protection", state: "active" }], screened);
+    expect(asked.protection).toBe("active");
+  });
+
+  it("starts protection for an unknown number", () => {
+    const screened = run([{ type: "screened", screening: { number: null, name: null, protect: true, reason: "no_caller_id" } }]);
+    expect(screened.protection).toBe("starting");
+  });
+});

@@ -63,6 +63,7 @@ class Canaries:
         self.english = f"ZXQ-CANARY-{secrets.token_hex(6).upper()}"
         self.hindi = "".join(secrets.choice(DEVANAGARI) for _ in range(8))
         self.audio = secrets.token_bytes(96)  # 48 random 16-bit samples
+        self.number = "9" + "".join(secrets.choice("0123456789") for _ in range(9))  # the live caller's caller ID
 
     def needles(self) -> dict[str, list[bytes]]:
         """Every form a canary could take if it leaked, by kind."""
@@ -76,7 +77,8 @@ class Canaries:
         for shift in range(3):  # base64 of a stream depends on where the canary falls in its 3-byte groups
             encoded = base64.b64encode(self.audio[shift:])
             audio.append(encoded[4:60])
-        return {"text": list(dict.fromkeys(text)), "audio": audio}
+        number = [self.number.encode(), self.number.encode("utf-16-le")]
+        return {"text": list(dict.fromkeys(text)), "audio": audio, "number": number}
 
 
 def found(needles: dict[str, list[bytes]], data: bytes) -> list[str]:
@@ -129,14 +131,16 @@ def run_recorded_call(client: TestClient, scn: dict[str, Any], backend: str) -> 
 
 
 def run_live_call(client: TestClient, c: Canaries, backend: str) -> int:
-    """Two devices: the caller speaks with the canary in the audio, the user answers, taps Not a scam, hangs up."""
+    """Two devices: the caller, with the canary number as caller ID, speaks with the canary in the audio; the user's
+    phone chooses protection, the user answers, taps Not a scam, hangs up."""
     session_id = secrets.token_hex(8)
     caller_pcm = bytes(3200) + c.audio + bytes(3200)
     with client.websocket_connect(f"/ws/ui/{session_id}?live=1&backend={backend}&language=hi") as user:
         code = json.loads(user.receive_text())["code"]
         with client.websocket_connect(f"/ws/live-caller/{code}") as caller:
+            caller.send_json({"type": "caller_id", "number": f"+91 {c.number}"})
             caller.receive_text()
-            caller.send_json({"type": "ready"})
+            user.send_json({"type": "protect", "on": True})
             for _ in range(5):
                 caller.send_bytes(caller_pcm)
                 user.send_bytes(caller_pcm[::-1])
@@ -200,8 +204,8 @@ async def firestore_documents(repo: FirestoreRepository) -> list[str]:
 
 
 def plant_leak(c: Canaries) -> Path:
-    """What a careless change would do: log the caller's words, and write their audio to a temp file."""
-    logging.getLogger("scambreaker.careless").info("caller said %s", c.english)
+    """What a careless change would do: log the caller's words and number, and write their audio to a temp file."""
+    logging.getLogger("scambreaker.careless").info("caller %s said %s", c.number, c.english)
     with tempfile.NamedTemporaryFile(prefix="sb-careless-", suffix=".pcm", delete=False) as f:
         f.write(bytes(100) + c.audio + bytes(100))
     return Path(f.name)
@@ -220,8 +224,8 @@ def main() -> int:
 
     c = Canaries()
     needles = c.needles()
-    planted = b"x" + needles["text"][0] + base64.b64encode(b"yz" + c.audio) + b"y"
-    if found(needles, planted) != ["text", "audio"]:
+    planted = b"x" + needles["text"][0] + base64.b64encode(b"yz" + c.audio) + b"y" + c.number.encode()
+    if found(needles, planted) != ["text", "audio", "number"]:
         print("FAIL: the scanner cannot find a planted canary, so it proves nothing")
         return 1
 
@@ -286,14 +290,16 @@ def main() -> int:
     if planted_file is not None:
         planted_file.unlink(missing_ok=True)
 
-    print(f"\nscanner self-check: planted canaries found (text and audio, {sum(map(len, needles.values()))} forms)")
+    forms = sum(map(len, needles.values()))
+    print(f"\nscanner self-check: planted canaries found (words, audio and caller number, {forms} forms)")
     print(f"{'place':<32}{'searched':>10}  result")
     for name, count, kinds in places:
         print(f"{name:<32}{count:>10}  {'LEAK: ' + ', '.join(kinds) if kinds else 'clean'}")
     for line in hits + repo_hits:
         print("  " + line)
     leaked = any(kinds for _, _, kinds in places)
-    print("\nFAIL: a canary was found" if leaked else "\nPASS: no audio and no words from the calls were kept")
+    kept = "\nPASS: no audio, no words and no caller number from the calls were kept"
+    print("\nFAIL: a canary was found" if leaked else kept)
     return 1 if leaked else 0
 
 

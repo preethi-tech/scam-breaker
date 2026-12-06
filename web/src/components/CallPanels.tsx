@@ -8,8 +8,11 @@ const HOLD_TEXT = {
   mic: "The warning is playing. Your mic is paused so ScamBreaker does not hear itself.",
 };
 
-/** The one card that says what is happening now, in plain words. Built from enum values only. */
-export function AlertCard({ state }: { state: CallState }) {
+/**
+ * The one card that says what is happening now, in plain words. Built from enum values only.
+ * onProtect: offered on a call that is not protected (a saved contact), to start listening.
+ */
+export function AlertCard({ state, onProtect }: { state: CallState; onProtect?: () => void }) {
   const advice = state.latestCue ? CUE_INFO[state.latestCue]?.advice : null;
   const kind = scamKindLabel(state.scamKind);
   if (state.intervening) {
@@ -39,6 +42,21 @@ export function AlertCard({ state }: { state: CallState }) {
         </div>
       </Card>
     );
+  }
+  if (state.protection === "not_protected" && state.phase === "running") {
+    return (
+      <Card>
+        <p className="text-xl font-bold">Not listening</p>
+        <p className="mt-1 text-lg">
+          {state.caller?.name ?? "This caller"} is a saved contact, so ScamBreaker is not analysing this call.
+        </p>
+        <p className="mt-1 text-slate-300">If anything feels wrong, such as a new number, money or secrecy, turn it on.</p>
+        {onProtect && <Button tone="primary" className="mt-3 w-full" onClick={onProtect}>Protect this call</Button>}
+      </Card>
+    );
+  }
+  if (state.protection === "starting" && state.phase === "running") {
+    return <Card><p className="text-lg">Starting protection…</p></Card>;
   }
   if (state.protection !== "active" && state.phase === "running") {
     const off = state.protection === "off";
@@ -92,6 +110,7 @@ const OUTCOMES: Record<string, string> = {
   warned: "Warning signs were shown. The call never reached the level for a spoken warning.",
   intervened: "ScamBreaker stepped in and warned you aloud.",
   user_stopped: "You marked it as not a scam.",
+  not_protected: "A saved contact: ScamBreaker did not listen to this call.",
 };
 
 const TIMING: [keyof Latency, string][] = [

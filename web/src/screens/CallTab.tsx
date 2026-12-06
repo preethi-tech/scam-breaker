@@ -7,6 +7,7 @@ import { Banner } from "../components/Banner";
 import { AlertCard, CallSummary, CueCards } from "../components/CallPanels";
 import { RiskMeter } from "../components/RiskMeter";
 import { Button, Card, Icon, LanguagePicker, LevelBars, RoundButton, formatClock } from "../components/ui";
+import { SCREEN_TEXT } from "../lib/protection";
 import { useElapsed, type SummaryActions } from "./shared";
 
 type Role = "choose" | "protect" | "join";
@@ -66,14 +67,17 @@ function ProtectedCall({ controls, summary }: { controls: CallControls; summary:
         <div className="flex items-center justify-around">
           <Avatar label="You" />
           <LevelBars level={muted ? 0 : level} />
-          <Avatar label="Caller" />
+          <Avatar label={state.caller?.name ?? state.caller?.number ?? "Caller"} />
         </div>
       )}
-      {state.notice && live && <p className="text-center text-sm text-emerald-300">{state.notice}</p>}
+      {state.caller && live && <p className="text-center text-sm text-slate-300">{SCREEN_TEXT[state.caller.reason]}</p>}
+      {state.notice && live && state.protection === "active" && (
+        <p className="text-center text-sm text-emerald-300">{state.notice}</p>
+      )}
       {!waiting && (
         <>
           <RiskMeter score={state.score} level={state.level} />
-          {state.phase !== "ended" && <AlertCard state={state} />}
+          {state.phase !== "ended" && <AlertCard state={state} onProtect={controls.protect} />}
           <CueCards cues={state.cues} />
         </>
       )}
@@ -108,6 +112,7 @@ type CallerStatus = "idle" | "joining" | "connected" | "hold" | "ended";
 /** The caller's phone in a live demo call. It is told only hold, resume and end: never risk, signs or alerts. */
 function JoinAsCaller({ initialCode, onBack }: { initialCode: string; onBack: () => void }) {
   const [code, setCode] = useState(initialCode);
+  const [number, setNumber] = useState("");
   const [status, setStatus] = useState<CallerStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const [muted, setMuted] = useState(false);
@@ -137,18 +142,12 @@ function JoinAsCaller({ initialCode, onBack }: { initialCode: string; onBack: ()
     const ws = new WebSocket(wsUrl(`/ws/live-caller/${code}`));
     ws.binaryType = "arraybuffer";
     socket.current = ws;
+    // First message: the demo's caller ID. A real phone network would supply it; empty means no caller ID.
+    ws.addEventListener("open", () => ws.send(JSON.stringify({ type: "caller_id", number })), { once: true });
     const micReady = streamer.start((pcm) => {
       if (!mutedRef.current && ws.readyState === WebSocket.OPEN) ws.send(pcm);
     });
-    // The notice must not play while this phone is still asking for the microphone: the server waits for "ready".
-    const announceReady = async () => {
-      await micReady;
-      await player.current?.resume();
-      const tell = () => ws.send(JSON.stringify({ type: "ready" }));
-      if (ws.readyState === WebSocket.OPEN) tell();
-      else ws.addEventListener("open", tell, { once: true });
-    };
-    announceReady().catch((e: unknown) => {
+    micReady.then(() => player.current?.resume()).catch((e: unknown) => {
       setError(`microphone unavailable: ${e instanceof Error ? e.message : String(e)}`);
       stop();
       setStatus("idle");
@@ -192,6 +191,12 @@ function JoinAsCaller({ initialCode, onBack }: { initialCode: string; onBack: ()
           <input className="w-full rounded-2xl border border-white/15 bg-slate-900 p-3 text-center font-mono text-4xl tracking-[0.3em]"
             inputMode="numeric" maxLength={6} aria-label="Room code" value={code}
             disabled={status === "joining"} onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))} />
+          <label className="block text-slate-300">
+            Your number, shown as caller ID (optional)
+            <input className="mt-1 block min-h-11 w-full rounded-xl border border-white/15 bg-slate-900 p-2 text-white"
+              inputMode="tel" autoComplete="off" placeholder="+91 98765 43210" value={number}
+              disabled={status === "joining"} onChange={(e) => setNumber(e.target.value.slice(0, 20))} />
+          </label>
           <Button tone="primary" className="w-full" disabled={code.length !== 6 || status === "joining"} onClick={join}>
             {status === "joining" ? "Connecting…" : "Join call"}
           </Button>
