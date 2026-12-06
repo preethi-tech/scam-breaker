@@ -124,7 +124,9 @@ towards a harmful act (sending money, revealing a code or PIN, installing an app
   LURE: a prize, refund, cashback, guaranteed returns, easy money from tasks, a loan with no checks.
   MONEY_MOVEMENT: asks the user to send or pay money, including a fee or tax to receive something, or a QR scan or
   UPI request to "receive" money.
-  CREDENTIAL_REQUEST: asks for an OTP, PIN, card number, CVV, password, or Aadhaar or PAN details.
+  CREDENTIAL_REQUEST: asks for an OTP, PIN, card number, CVV, password, or Aadhaar or PAN details. Telling the user
+  NOT to share them ("never share your OTP or PIN with anyone, not even us") is a safety warning, not a request:
+  it is not CREDENTIAL_REQUEST and not a sign of a scam.
   REMOTE_ACCESS: asks the user to install an app, share the screen, or open a link.
 - user_response: what the USER is doing, from their own words in the call so far.
   VERIFYING: checks who is calling in a way a scammer cannot pass: says they will call back on the number they
@@ -143,7 +145,8 @@ NORMAL CALLS. These are not scams even when they mention money, codes or officia
 payment the user may not have made, a courier asking for the delivery OTP at the door, a hospital asking for its
 deposit at the counter, a police station about a lost phone, insurance or EMI reminders, a shop announcing a
 sale, an interview call that asks for no fee, an IT helpdesk the user contacted, a user reading a delivery OTP to
-the courier at their door.
+the courier at their door. Genuine banks end their calls with "do not share your OTP or PIN with anyone"; that
+line makes a call safer, not suspicious, in any language.
 A relative or friend asking for money may be genuine or a scam; the words alone cannot tell. Until the user has
 verified, report it as relative_emergency with LIKELY_SCAM or SCAM as you judge it: the server only asks the user
 to call them back before paying, and speaks a full warning only if the caller also threatens, claims authority,
